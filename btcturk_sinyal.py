@@ -276,7 +276,8 @@ _RAILWAY_VOLUME = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
 _AL_DEFAULT_DIR = _RAILWAY_VOLUME if _RAILWAY_VOLUME else "."
 AL_OGRENME_DOSYA = os.getenv("AL_OGRENME_DOSYA", os.path.join(_AL_DEFAULT_DIR, "s49_v31_al_ogrenme_rejim.json"))
 AL_OGRENME_SURESI = 3 * 60 * 60
-AL_BILDIR_HEDEFLER = (3.0, 5.0, 7.0)
+AL_BILDIR_HEDEFLER = (3.0, 5.0, 7.0, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0)
+AL_BILDIR_SURESI = 48 * 60 * 60
 AL_YANLIS_SINYAL_ESIK = -2.5
 # V27 iki aşamalı teyit yalnız karşı-olgusal ölçümdür. Mevcut AL mesajı bekletilmez.
 TEYIT_5DK_SANIYE = 5 * 60
@@ -455,12 +456,7 @@ def _piyasa_ara_mesaj(m):
     return (
         f"{ikon} PİYASA ARA DURUMU — {rejim.upper()}\n"
         f"• Coinlerin %{dusen_oran:.0f}'i son 3 saatte negatif\n"
-        f"• Piyasa medyanı: 1s %{float(m.get('med1', 0)):+.2f} | "
-        f"3s %{float(m.get('med3', 0)):+.2f} | 24s %{float(m.get('med24', 0)):+.2f}\n"
-        f"• BTC: 1s %{float(m.get('btc1', 0)):+.2f} | "
-        f"3s %{float(m.get('btc3', 0)):+.2f} | 24s %{float(m.get('btc24', 0)):+.2f}\n"
-        f"🧭 Görünüm: {gorunum}\n"
-        "Not: Bu bir AL/SAT emri değildir; piyasa koşulu bilgilendirmesidir."
+        f"🧭 Görünüm: {gorunum}"
     )
 
 
@@ -3605,11 +3601,43 @@ def al_ogrenme_guncelle(ticker):
 
     degisti = False
     for k in AL_OGRENME_KAYITLARI:
-        if k.get("tamamlandi"):
-            continue
         symbol = k.get("symbol")
         fiyat = fiyatlar.get(symbol)
         giris = float(k.get("giris", 0) or 0)
+        if fiyat and giris > 0:
+            getiri = _pct(fiyat, giris)
+            if (
+                not S49_RAPOR_MODU
+                and str(k.get("kayit_tipi", "")) == "telegram"
+                and k.get("hedef_plani") == "s49_3_5_7"
+                and 0 <= simdi - float(k.get("zaman", simdi)) <= AL_BILDIR_SURESI
+            ):
+                bildirilen = {
+                    float(x) for x in (k.get("bildirilen_hedefler") or [])
+                    if isinstance(x, (int, float))
+                }
+                coin_adi = symbol[:-3] if str(symbol).endswith("TRY") else symbol
+                kaynak_etiketi = mesaj_kapisi_etiketi(k.get("mesaj_kapisi"))
+                for hedef in AL_BILDIR_HEDEFLER:
+                    if getiri < hedef or hedef in bildirilen:
+                        continue
+                    if hedef == 5.0 and not k.get("tamamlandi"):
+                        _sinyal_sira_hit5_isaretle(symbol, k.get("sinyal_event_id"))
+                    mesaj = (
+                        f"🎯 +%{hedef:.0f} HEDEF GÖRÜLDÜ — {coin_adi}\n"
+                        f"Kaynak: {kaynak_etiketi}\n"
+                        f"Başlangıç: {giris:.4f} | Güncel: {fiyat:.4f}\n"
+                        f"Getiri: %{getiri:+.2f}"
+                    )
+                    bildirilen.add(hedef)
+                    k["bildirilen_hedefler"] = sorted(bildirilen)
+                    k[f"hedef{int(hedef)}_bildirim_zamani"] = simdi
+                    telegram_gonder(mesaj)
+                    degisti = True
+                k["kar_mesaji_gonderildi"] = 5.0 in bildirilen
+
+        if k.get("tamamlandi"):
+            continue
         if fiyat and giris > 0:
             getiri = _pct(fiyat, giris)
             k["max_getiri"] = round(max(float(k.get("max_getiri", 0) or 0), getiri), 3)
@@ -3638,38 +3666,6 @@ def al_ogrenme_guncelle(ticker):
                 )
             degisti = True
 
-            # Yalnız bu sürümde açılan gerçek Üst Düzey Telegram kayıtları
-            # +%3 / +%5 / +%7 hedef mesajı üretir. Eski kayıtlar geriye dönük
-            # bildirim göndermez; gölge ve rapor kayıtları da tamamen sessizdir.
-            if (
-                not S49_RAPOR_MODU
-                and str(k.get("kayit_tipi", "")) == "telegram"
-                and k.get("hedef_plani") == "s49_3_5_7"
-            ):
-                bildirilen = {
-                    float(x) for x in (k.get("bildirilen_hedefler") or [])
-                    if isinstance(x, (int, float))
-                }
-                coin_adi = symbol[:-3] if str(symbol).endswith("TRY") else symbol
-                kaynak_etiketi = mesaj_kapisi_etiketi(k.get("mesaj_kapisi"))
-                for hedef in AL_BILDIR_HEDEFLER:
-                    if getiri < hedef or hedef in bildirilen:
-                        continue
-                    if hedef == 5.0:
-                        _sinyal_sira_hit5_isaretle(symbol, k.get("sinyal_event_id"))
-                    mesaj = (
-                        f"🎯 +%{hedef:.0f} HEDEF GÖRÜLDÜ — {coin_adi}\n"
-                        f"Kaynak: {kaynak_etiketi}\n"
-                        f"Başlangıç: {giris:.4f} | Güncel: {fiyat:.4f}\n"
-                        f"Getiri: %{getiri:+.2f}\n"
-                        "Not: AL/SAT emri değil; sinyalin hedef sonucudur."
-                    )
-                    bildirilen.add(hedef)
-                    k["bildirilen_hedefler"] = sorted(bildirilen)
-                    k[f"hedef{int(hedef)}_bildirim_zamani"] = simdi
-                    telegram_gonder(mesaj)
-                    degisti = True
-                k["kar_mesaji_gonderildi"] = 5.0 in bildirilen
 
         if simdi - float(k.get("zaman", simdi)) < AL_OGRENME_SURESI:
             continue
@@ -7355,7 +7351,11 @@ while True:
             if beklenen >= TARAMA_SURESI:
                 continue
             aktif_kar_takibi = any(
-                not k.get("tamamlandi") and not k.get("kar_mesaji_gonderildi", True)
+                not S49_RAPOR_MODU
+                and k.get("kayit_tipi") == "telegram"
+                and k.get("hedef_plani") == "s49_3_5_7"
+                and 0 <= time.time() - float(k.get("zaman", 0)) <= AL_BILDIR_SURESI
+                and not set(AL_BILDIR_HEDEFLER).issubset(k.get("bildirilen_hedefler") or [])
                 for k in AL_OGRENME_KAYITLARI
             )
             if not aktif_kar_takibi:
