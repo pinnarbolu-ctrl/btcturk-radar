@@ -3364,6 +3364,7 @@ def al_ogrenme_baslat(
     }
     AL_OGRENME_KAYITLARI.append(kayit)
     _al_ogrenme_kaydet()
+    paper_safe(paper_signal, kayit)
 
 
 def aktif_al_takibi_var_mi(symbol):
@@ -3659,6 +3660,7 @@ def hedef_ortak_bildir(fiyatlar, simdi):
 
 
 def al_ogrenme_guncelle(ticker):
+    paper_safe(paper_tick, ticker)
     if not AL_OGRENME_KAYITLARI:
         return
 
@@ -6064,6 +6066,97 @@ def capraz_bot_golge_etiketle(aday):
     return botlar
 
 
+# V57: isolated paper portfolios; no private API or real orders.
+PAPER_FILE = os.getenv('S49_PAPER_FILE', os.path.join(_AL_DEFAULT_DIR, 's49_v57_paper.json'))
+PAPER_FEE = float(os.getenv('S49_PAPER_FEE', '0.002'))
+PAPER_SLIP = float(os.getenv('S49_PAPER_SLIP', '0.001'))
+PAPER_MODES = ('Sabit3','Sabit5','Parcali','Dinamik')
+PAPER = None
+
+def paper_save():
+    os.makedirs(os.path.dirname(os.path.abspath(PAPER_FILE)), exist_ok=True)
+    with open(PAPER_FILE+'.tmp','w',encoding='utf-8') as f:
+        json.dump(PAPER,f,ensure_ascii=False)
+    os.replace(PAPER_FILE+'.tmp',PAPER_FILE)
+
+def paper_load():
+    global PAPER
+    if PAPER is not None: return
+    if os.path.exists(PAPER_FILE):
+        with open(PAPER_FILE,encoding='utf-8') as f: PAPER=json.load(f)
+    else:
+        PAPER={'books':{m+'_'+g:{'cash':80000.,'open':{},'closed':[],'skipped':0,'peak':80000.,'dd':0.} for m in PAPER_MODES for g in ('ana','elit')},'pending':{},'report':time.time()}
+        paper_save()
+
+def paper_signal(k):
+    if k.get('kayit_tipi')!='telegram' or k.get('mesaj_kapisi') not in ('s49_ust_duzey','v12_kurtarma'): return
+    paper_load()
+    s=k['symbol']; g='elit' if k.get('s49_profil')=='elit' else 'ana'
+    if s in PAPER['pending']: return
+    PAPER['pending'][s]={'time':time.time(),'group':g,'source':k.get('s49_profil') or k['mesaj_kapisi']}
+    paper_save()
+
+def paper_tick(ticker):
+    paper_load(); now=time.time(); prices={}
+    for c in ticker:
+        try:
+            s=c['pair']; last=float(c['last']); bid=float(c.get('bid') or last); ask=float(c.get('ask') or last)
+            if min(last,bid,ask)>0: prices[s]=(last,bid,ask)
+        except (ValueError,TypeError,KeyError): continue
+    for s,q in list(PAPER['pending'].items()):
+        if now-q['time']>300: del PAPER['pending'][s]; continue
+        if s not in prices: continue
+        for m in PAPER_MODES:
+            b=PAPER['books'][m+'_'+q['group']]
+            if s in b['open'] or len(b['open'])>=4 or b['cash']<20000: b['skipped']+=1; continue
+            entry=prices[s][2]*(1+PAPER_SLIP); qty=20000/(entry*(1+PAPER_FEE)); b['cash']-=20000
+            b['open'][s]={'entry':entry,'qty':qty,'initial':qty,'time':now,'peak':0.,'proceeds':0.,'half':False,'target':5,'strength':0,'fresh':0,'last':prices[s][1],'source':q['source']}
+        del PAPER['pending'][s]
+    for key,b in PAPER['books'].items():
+        mode=key.split('_')[0]
+        for s,p in list(b['open'].items()):
+            if s not in prices: continue
+            bid=prices[s][1]*(1-PAPER_SLIP); p['last']=bid; r=(bid/p['entry']-1)*100; p['peak']=max(p['peak'],r)
+            floor=-2.5; fraction=0.; reason=''
+            if mode=='Dinamik':
+                strong=now-p['fresh']<=600 and p['strength']>=2
+                for hit,protect in ((3,0.5),(5,3),(10,7),(15,11),(20,15),(30,23)):
+                    if p['peak']>=hit: floor=max(floor,protect)
+                if strong and r>=p['target']:
+                    p['target']=next((x for x in (7,10,15,20,30,50,100) if x>r),100)
+                elif r>=p['target'] or (r>=3 and not strong): fraction=1; reason='hedef/guc'
+            elif mode=='Sabit3' and r>=3 or mode=='Sabit5' and r>=5: fraction=1; reason='hedef'
+            elif mode=='Parcali':
+                if r>=5: fraction=1; reason='hedef5'
+                elif r>=3 and not p['half']: fraction=.5; p['half']=True; reason='hedef3'
+            if r<=floor or now-p['time']>=172800: fraction=1; reason='koruma/sure'
+            if fraction:
+                qty=p['qty']*fraction; proceeds=qty*bid*(1-PAPER_FEE); p['qty']-=qty; p['proceeds']+=proceeds; b['cash']+=proceeds
+                if fraction==1:
+                    b['closed'].append({'symbol':s,'net':p['proceeds']-20000,'reason':reason,'peak':p['peak'],'time':now}); del b['open'][s]
+        equity=b['cash']+sum(p['qty']*p['last']*(1-PAPER_FEE) for p in b['open'].values()); b['peak']=max(b['peak'],equity); b['dd']=max(b['dd'],100*(1-equity/b['peak']))
+    paper_save()
+    if now-PAPER['report']>=86400:
+        lines=['📊 S49 V57 SANAL EMİR — 80.000 TL / portföy']
+        for key,b in PAPER['books'].items():
+            equity=b['cash']+sum(p['qty']*p['last']*(1-PAPER_FEE) for p in b['open'].values()); net=sum(x['net'] for x in b['closed']); wins=sum(x['net']>0 for x in b['closed'])
+            lines.append(f"{key}: net {net:+.0f} TL | portföy {equity:.0f} | {wins}/{len(b['closed'])} kazanan | açık {len(b['open'])} | DD %{b['dd']:.1f} | atlanan {b['skipped']}")
+        if telegram_gonder('\n'.join(lines)): PAPER['report']=now; paper_save()
+
+def paper_strength(adaylar):
+    paper_load(); now=time.time()
+    for a in adaylar:
+        s=a.get('symbol'); mikro=a.get('mikro') or {}
+        score=sum((float(mikro.get('d3',0) or 0)>=.31 and float(mikro.get('d5',0) or 0)>=.32, float(a.get('devam_gucu',0) or 0)>=80, bool(a.get('btc_farki_aciliyor')), bool(a.get('hacim_hizlaniyor'))))
+        for b in PAPER['books'].values():
+            if s in b['open']: b['open'][s].update(strength=score,fresh=now)
+    paper_save()
+
+def paper_safe(fn,*args):
+    try: fn(*args)
+    except Exception as e: print('[SANAL EMIR HATA]',repr(e))
+
+
 # Başlangıçta yalnızca tarayıcı durumunu bildirir; emir veya pozisyon yönetimi yoktur.
 if S49_RAPOR_MODU:
     telegram_gonder(
@@ -6076,6 +6169,7 @@ else:
         "💎💎 Üst Düzey, 💎 Elit ve 🛟 V12 Teyitli canlı.\n"
         "🟢 Seçili AL, ⚡ normal S49 Fırsat ve diğer yollar gölgede ölçülür.\n"
         "🚀 İlk gözlemden +%2 üzeri hareket Güçlü Devam olarak etiketlenir; veto edilmez.\n"
+        "🧪 V57 sanal emir: 80.000 TL / portföy, 20.000 TL / işlem.\n"
         "🎯 48 saat hedef takibi: +%3 / 5 / 7 / 10 / 15 / 20 / 30 / 40 / 50. Coin başına ortak bildirim. Gerçek emir yok."
     )
 
@@ -7080,6 +7174,7 @@ while True:
 
         # V27: Önceki gerçek AL'ların 5/10 dakika sonraki durumunu, bu taramanın
         # tam teknik havuzuyla eşleştir. Canlı AL kararı ve Telegram değişmez.
+        paper_safe(paper_strength, top10)
         iki_asamali_teyit_guncelle(top10, ticker_fiyat_haritasi)
 
         # V57: Her teknik adayı karar anında kayda al. Bu sayede +%5 yapan ama alınmayan
@@ -7426,7 +7521,7 @@ while True:
                 and not set(AL_BILDIR_HEDEFLER).issubset(k.get("bildirilen_hedefler") or [])
                 for k in AL_OGRENME_KAYITLARI
             )
-            if not aktif_kar_takibi:
+            if not aktif_kar_takibi and not (PAPER and (PAPER["pending"] or any(b["open"] for b in PAPER["books"].values()))):
                 continue
             try:
                 takip_response = requests.get(
