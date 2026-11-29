@@ -6113,6 +6113,9 @@ def paper_signal(k):
     PAPER['pending'][s]={'time':time.time(),'group':'elit' if profile=='elit' else 'ana','source':profile,'category':category,'regime':regime}
     paper_save()
 
+def paper_clock(t):
+    return time.strftime('%d.%m %H:%M', time.gmtime(t+10800))
+
 def paper_tick(ticker):
     paper_load(); now=time.time(); prices={}
     for c in ticker:
@@ -6126,11 +6129,13 @@ def paper_tick(ticker):
         regime=paper_current_regime()
         if not paper_allowed(regime,q['source'],q.get('category','')):
             paper_block(regime); del PAPER['pending'][s]; continue
+        opened=[]
         for m in PAPER_MODES:
             b=PAPER['books'][m+'_'+q['group']]
             if any(s in PAPER['books'][m+'_'+g]['open'] for g in ('ana','elit')) or len(b['open'])>=4 or b['cash']<20000: b['skipped']+=1; continue
             entry=prices[s][2]*(1+PAPER_SLIP); qty=20000/(entry*(1+PAPER_FEE)); b['cash']-=20000
             b['open'][s]={'entry':entry,'qty':qty,'initial':qty,'time':now,'peak':0.,'proceeds':0.,'half':False,'target':5,'strength':0,'fresh':0,'last':prices[s][1],'source':q['source'],'regime':regime,'category':q.get('category','')}
+            opened.append(m)
         del PAPER['pending'][s]
     for key,b in PAPER['books'].items():
         mode=key.split('_')[0]
@@ -6152,19 +6157,38 @@ def paper_tick(ticker):
             if floor is not None and r<=floor: fraction=1; reason='kar koruma'
             if fraction:
                 qty=p['qty']*fraction; proceeds=qty*bid*(1-PAPER_FEE); p['qty']-=qty; p['proceeds']+=proceeds; b['cash']+=proceeds
+                net_leg=proceeds-qty*20000/p['initial']
+                event={'time':now,'price':bid,'qty':qty,'net':net_leg,'reason':reason,'fraction':fraction}
+                p.setdefault('sales',[]).append(event)
                 if fraction==1:
-                    b['closed'].append({'symbol':s,'net':p['proceeds']-20000,'reason':reason,'peak':p['peak'],'time':now,'entry':p['entry'],'exit':bid,'regime':p.get('regime'),'category':p.get('category'),'source':p.get('source')}); del b['open'][s]
+                    b['closed'].append({'symbol':s,'net':p['proceeds']-20000,'reason':reason,'peak':p['peak'],'time':now,'entry':p['entry'],'exit':bid,'entry_time':p['time'],'sales':p.get('sales',[]),'regime':p.get('regime'),'category':p.get('category'),'source':p.get('source')}); del b['open'][s]
         equity=b['cash']+sum(p['qty']*p['last']*(1-PAPER_FEE) for p in b['open'].values()); b['peak']=max(b['peak'],equity); b['dd']=max(b['dd'],100*(1-equity/b['peak']))
     paper_save()
     if now-PAPER['report']>=86400:
-        lines=['📊 S49 V59 SANAL EMİR — 80.000 TL / portföy']
+        lines=['📊 S49 V61 SANAL EMİR — 80.000 TL / portföy']
         for key,b in PAPER['books'].items():
             equity=b['cash']+sum(p['qty']*p['last']*(1-PAPER_FEE) for p in b['open'].values()); net=sum(x['net'] for x in b['closed']); wins=sum(x['net']>0 for x in b['closed'])
             lines.append(f"{key}: net {net:+.0f} TL | portföy {equity:.0f} | {wins}/{len(b['closed'])} kazanan | açık {len(b['open'])} | DD %{b['dd']:.1f} | atlanan {b['skipped']}")
         lines.append('Filtrelenen: '+str(PAPER.get('blocked',{})))
+        lines.append('\n📋 SON RAPORDAN BERİ İŞLEMLER')
+        since=PAPER['report']
         for key,b in PAPER['books'].items():
+            for x in b['closed']:
+                if x.get('time',0)<=since: continue
+                entry=x.get('entry'); exit_price=x.get('exit')
+                if entry is None or exit_price is None:
+                    lines.append(f"{key} {x.get('symbol')}: net {x['net']:+.2f} TL | eski kayıtta fiyat ayrıntısı yok")
+                    continue
+                lines.append(f"{key} {x['symbol']} | {x.get('regime') or '—'}\nAlış: {entry:.8g} TL ({paper_clock(x['entry_time']) if x.get('entry_time') else '—'})")
+                for sale in x.get('sales',[]):
+                    lines.append(f"Satış: {sale['price']:.8g} TL ({paper_clock(sale['time'])}) | net {sale['net']:+.2f} TL | {sale['reason']}")
+                if not x.get('sales'): lines.append(f"Satış: {exit_price:.8g} TL ({paper_clock(x['time'])}) | {x.get('reason','—')}")
+                lines.append(f"Toplam net: {x['net']:+.2f} TL (%{x['net']/20000*100:+.2f})")
             for sym,p in b['open'].items():
-                lines.append(f"{key} {sym}: açık %{(p['last']/p['entry']-1)*100:+.2f} | {(now-p['time'])/3600:.1f} saat")
+                value=p['qty']*p['last']*(1-PAPER_FEE)+p['proceeds']-20000
+                lines.append(f"{key} {sym} | AÇIK | {p.get('regime') or '—'}\nAlış: {p['entry']:.8g} TL ({paper_clock(p['time'])}) | güncel {p['last']:.8g} TL\nTahmini toplam net: {value:+.2f} TL | {(now-p['time'])/3600:.1f} saat")
+                for sale in p.get('sales',[]):
+                    lines.append(f"Kısmi satış: {sale['price']:.8g} TL ({paper_clock(sale['time'])}) | net {sale['net']:+.2f} TL")
         if telegram_gonder('\n'.join(lines)): PAPER['report']=now; paper_save()
 
 def paper_strength(adaylar):
@@ -6193,7 +6217,7 @@ else:
         "💎💎 Üst Düzey, 💎 Elit ve 🛟 V12 Teyitli canlı.\n"
         "🟢 Seçili AL, ⚡ normal S49 Fırsat ve diğer yollar gölgede ölçülür.\n"
         "🚀 İlk gözlemden +%2 üzeri hareket Güçlü Devam olarak etiketlenir; veto edilmez.\n"
-        "🧪 V59 sanal emir (piyasa filtreli, sabit stop yok): 80.000 TL / portföy, 20.000 TL / işlem.\n"
+        "🧪 V61 sanal emir (piyasa filtreli, sabit stop yok, günlük işlem raporu): 80.000 TL / portföy, 20.000 TL / işlem.\n"
         "🎯 48 saat hedef takibi: +%3 / 5 / 7 / 10 / 15 / 20 / 30 / 40 / 50. Coin başına ortak bildirim. Gerçek emir yok."
     )
 
