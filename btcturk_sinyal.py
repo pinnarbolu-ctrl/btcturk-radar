@@ -4253,9 +4253,9 @@ def yuzde5_basariraporu_gerekirse_gonder():
         g = [x for x in gercek if x.get("mesaj_kapisi") == yol and x.get("kod_surumu") in {"V55", "V56"} and (profil is None or x.get("s49_profil") == profil) and x.get("tamamlandi")]
         if g:
             n = len(g)
-            oran = lambda h: 100 * sum(float(x.get("max_getiri", 0) or 0) >= h for x in g) / n
-            yanlis = 100 * sum(float(x.get("max_getiri", 0) or 0) < 5 and float(x.get("min_getiri", 0) or 0) <= AL_YANLIS_SINYAL_ESIK for x in g) / n
-            yol_satirlari.append(f"• V55/V56 gerçek {ad}: n={n} | +%3 %{oran(3):.1f} | +%5 %{oran(5):.1f} | +%10 %{oran(10):.1f} | yanlış %{yanlis:.1f}")
+            profil_oran = lambda h: 100 * sum(float(x.get("max_getiri", 0) or 0) >= h for x in g) / n
+            profil_yanlis = 100 * sum(float(x.get("max_getiri", 0) or 0) < 5 and float(x.get("min_getiri", 0) or 0) <= AL_YANLIS_SINYAL_ESIK for x in g) / n
+            yol_satirlari.append(f"• V55/V56 gerçek {ad}: n={n} | +%3 %{profil_oran(3):.1f} | +%5 %{profil_oran(5):.1f} | +%10 %{profil_oran(10):.1f} | yanlış %{profil_yanlis:.1f}")
         else:
             yol_satirlari.append(f"• V55/V56 gerçek {ad}: tamamlanan yok")
     ortak_v12 = [k for k in V12_KURTARMA_BEKLEYEN if k.get("ortak_onay") and k.get("olcum_durumu") == "tamamlandi" and pencere_bas <= float(k.get("teyit_zamani", 0) or 0) < pencere_son]
@@ -6165,7 +6165,7 @@ def paper_tick(ticker):
         equity=b['cash']+sum(p['qty']*p['last']*(1-PAPER_FEE) for p in b['open'].values()); b['peak']=max(b['peak'],equity); b['dd']=max(b['dd'],100*(1-equity/b['peak']))
     paper_save()
     if now-PAPER['report']>=86400:
-        lines=['📊 S49 V61 SANAL EMİR — 80.000 TL / portföy']
+        lines=['📊 S49 V62 SANAL EMİR — 80.000 TL / portföy']
         for key,b in PAPER['books'].items():
             equity=b['cash']+sum(p['qty']*p['last']*(1-PAPER_FEE) for p in b['open'].values()); net=sum(x['net'] for x in b['closed']); wins=sum(x['net']>0 for x in b['closed'])
             lines.append(f"{key}: net {net:+.0f} TL | portföy {equity:.0f} | {wins}/{len(b['closed'])} kazanan | açık {len(b['open'])} | DD %{b['dd']:.1f} | atlanan {b['skipped']}")
@@ -6217,7 +6217,7 @@ else:
         "💎💎 Üst Düzey, 💎 Elit ve 🛟 V12 Teyitli canlı.\n"
         "🟢 Seçili AL, ⚡ normal S49 Fırsat ve diğer yollar gölgede ölçülür.\n"
         "🚀 İlk gözlemden +%2 üzeri hareket Güçlü Devam olarak etiketlenir; veto edilmez.\n"
-        "🧪 V61 sanal emir (piyasa filtreli, sabit stop yok, günlük işlem raporu): 80.000 TL / portföy, 20.000 TL / işlem.\n"
+        "🧪 V62 sanal emir (piyasa filtreli, sabit stop yok, günlük işlem raporu): 80.000 TL / portföy, 20.000 TL / işlem.\n"
         "🎯 48 saat hedef takibi: +%3 / 5 / 7 / 10 / 15 / 20 / 30 / 40 / 50. Coin başına ortak bildirim. Gerçek emir yok."
     )
 
@@ -6251,9 +6251,14 @@ while True:
         kesif_gozlem_guncelle(ticker)
         uzun_kesif_guncelle(ticker)
         # V24: Rejim/seçicilik öğrenmesi sürer; günlük Telegram raporu kapalıdır.
-        yuzde5_basariraporu_gerekirse_gonder()
-        kesif_raporu_gerekirse_gonder()
-        uzun_trend_raporu_gerekirse_gonder()
+        # Rapor hatası canlı taramayı durdurmasın.
+        for _rapor_fn in (yuzde5_basariraporu_gerekirse_gonder, kesif_raporu_gerekirse_gonder, uzun_trend_raporu_gerekirse_gonder):
+            try:
+                _rapor_fn()
+            except Exception as _rapor_hata:
+                print("[RAPOR HATA]", _rapor_fn.__name__, repr(_rapor_hata))
+                import traceback
+                traceback.print_exc()
 
         ticker_fiyat_haritasi = {}
         for _coin in ticker:
@@ -7585,4 +7590,6 @@ while True:
 
     except Exception as e:
         print("Bot genel hata:", e)
+        import traceback
+        traceback.print_exc()
         time.sleep(30)
