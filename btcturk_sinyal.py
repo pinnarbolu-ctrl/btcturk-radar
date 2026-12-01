@@ -3588,6 +3588,24 @@ def v12_kurtarma_guncelle(
         _v12_kurtarma_kaydet()
 
 
+def s49_buyuk_hareket_adayi(aday):
+    """Deneysel TRUMP tipi profil; yalnız mevcut canlı mesajı vurgular."""
+    mikro = aday.get("mikro") or {}
+    teknik = aday.get("teknik") or {}
+    d3 = float(mikro.get("d3", 0) or 0)
+    d5 = float(mikro.get("d5", 0) or 0)
+    return (aday.get("mesaj_kapisi") == "s49_ust_duzey"
+            and float(aday.get("kod_oneri_kalite", 0) or 0) >= 90
+            and float(aday.get("ai_skoru", 0) or 0) >= 95
+            and float(aday.get("devam_gucu", 0) or 0) >= 80
+            and int(aday.get("neden_ana_sayi", 0) or 0) >= 4
+            and bool(aday.get("basamakli_trend") and aday.get("btc_farki_aciliyor")
+                     and aday.get("momentum_hizlaniyor"))
+            and bool(aday.get("kod_oneri_d3_ok") and aday.get("kod_oneri_d5_ok"))
+            and 30 <= float(teknik.get("adx", 0) or 0) <= 48.01
+            and d3 >= 0.31 and d5 >= 0.80 and d3 <= d5)
+
+
 def s49_ust_profil(aday):
     mikro = aday.get("mikro") or {}
     return (aday.get("mesaj_kapisi") == "s49_ust_duzey"
@@ -7416,6 +7434,13 @@ while True:
                         if a.get("mesaj_kapisi") == "s49_ust_duzey"
                         else ""
                     )
+                    if s49_buyuk_hareket_adayi(a):
+                        s49_ust_duzey_baslik = (
+                            "🚨🚀 BÜYÜK HAREKET ADAYI — " + gorunen_coin + " 🚀🚨\n"
+                            "🔥 Dengeli momentum + basamaklı trend + BTC ayrışması\n"
+                            "🎯 +%20/+%30 potansiyel profili (deneysel, garanti değil)\n"
+                            + s49_ust_duzey_baslik
+                        )
                     guclu_devam_baslik = (
                         ""
                         if a.get("s49_guclu_devam")
