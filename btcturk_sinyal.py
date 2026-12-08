@@ -1,3 +1,4 @@
+# S49 V64 — bağımsız Telegram takip kartları; AL kuralları korunur.
 # ==========================================
 # S49 V32 | SEÇİLİ AL + S49 FIRSAT | V12 YERİNE KARŞILAŞTIRMA BOTU
 # Amaç: +%5 yapanların ortak güç yapısını bilgi/puan olarak kullanmak; iyi adayları sert eşiklerle boğmamak.
@@ -68,16 +69,18 @@ import feedparser
 import statistics
 
 
-BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
 # TEK BOT DÜZENİ
 # S49 varsayılan olarak seçici canlı modda çalışır: Telegram'a yalnız Üst Düzey
 # Fırsat çıkar. Railway'de S49_RAPOR_MODU=1 verilirse bütün canlı adaylar susar.
-S49_RAPOR_MODU = False  # V61 sade canlı mod
+S49_RAPOR_MODU = os.getenv("S49_RAPOR_MODU", "0").strip().lower() not in {
+    "0", "false", "hayir", "hayır", "no", "off"
+}
 S49_RAPOR_KAYIT_TIPI = "s49_rapor_adayi"
 S49_ALT_YOL_GOLGE_KAYIT_TIPI = "s49_alt_yol_golge"
 
-CHAT_IDS = [2097448038, 860235800]
+CHAT_IDS = [2097448038]
 
 TARAMA_SURESI = 60
 KAR_TAKIP_SURESI = 15          # Açık AL sinyallerinde +%5 kontrolü
@@ -308,7 +311,7 @@ S49_ILK_3GUN_RAPOR_TS = 1791262800.0  # 2026-10-06 05:00 UTC = 08:00 TR
 YUZDE5_RAPOR_ETIKETI = (
     "BTCTÜRK SİNYAL 49 — V32 RAPOR MODU"
     if S49_RAPOR_MODU
-    else "BTCTÜRK SİNYAL 49 — V56 TEYİTLİ + ELİT / ÜST DÜZEY"
+    else "BTCTÜRK SİNYAL 49 — V63 TEYİTLİ + ELİT / ÜST DÜZEY"
 )
 _YUZDE5_META_DOSYA = os.path.join(_AL_DEFAULT_DIR, "s49_v31_yuzde5_basariraporu.json")
 
@@ -1248,7 +1251,7 @@ def kesif_gozlem_baslat(aday, btc_d, piyasa_medyan3):
         "kod_veto_nedeni": str(aday.get("kod_oneri_veto_nedeni", "")),
         "neden_ana_sayi": int(aday.get("neden_ana_sayi", 0) or 0),
         "risk": str(aday.get("risk", "")),
-        "kod_surumu": "V56",
+        "kod_surumu": "V63",
         "kesif_v": 15,
         "ai": float(aday.get("ai_skoru", 0) or 0),
         "devam": float(aday.get("devam_gucu", 0) or 0),
@@ -1596,7 +1599,7 @@ def _gec_kalma_canli_sonuc_satirlari(tamam):
     """V31 canlı %2 korumasının gölge sonuçlarını ayrı gösterir."""
     adaylar = [
         x for x in tamam
-        if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56"} and x.get("gec_kalma_canli_aday")
+        if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56", "V63"} and x.get("gec_kalma_canli_aday")
     ]
     kabul = [x for x in adaylar if x.get("gec_kalma_canli_kabul")]
     veto = [x for x in adaylar if x.get("gec_kalma_canli_veto")]
@@ -1633,7 +1636,7 @@ def _haftalik_guc_golge_rapor_satirlari(tamam):
     """Canlı Genel/Devam bonusunu ve gölge ADX ayrımını birlikte ölçer."""
     v31 = [
         x for x in tamam
-        if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56"}
+        if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56", "V63"}
         and "haftalik_golge_birlesik_ok" in x
         and str(x.get("mesaj_kapisi", "")) != "dusen_piyasa_firsati"
     ]
@@ -1672,7 +1675,7 @@ def _erken_5dk_rapor_satirlari(tamam):
     """H=BEKLE + BTC/momentum adaylarının erken 5dk fiyat korumasını ölçer."""
     adaylar = [
         x for x in tamam
-        if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56"} and x.get("erken_5dk_adayi")
+        if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56", "V63"} and x.get("erken_5dk_adayi")
     ]
     uygun = [
         x for x in adaylar
@@ -2034,7 +2037,7 @@ def kesif_raporu_gerekirse_gonder():
 
     benzersiz = _benzersiz_kesif_hareketleri(tamam)
     benzersiz_5 = [x for x in benzersiz if float(x.get("max_getiri", 0) or 0) >= 5.0]
-    telegram_takipli = [x for x in tamam if x.get("kod_surumu") in {"V18", "V19", "V20", "V21", "V22", "V23", "V24", "V25", "V26", "V27", "V28", "V29", "V30", "V31", "V32", "V54", "V55", "V56"}]
+    telegram_takipli = [x for x in tamam if x.get("kod_surumu") in {"V18", "V19", "V20", "V21", "V22", "V23", "V24", "V25", "V26", "V27", "V28", "V29", "V30", "V31", "V32", "V54", "V55", "V56", "V63"}]
     telegram_takipli_5 = [x for x in telegram_takipli if float(x.get("max_getiri", 0) or 0) >= 5.0]
     mesajlanan_golge = [x for x in telegram_takipli if x.get("telegrama_gonderildi")]
     # Başlık/neden performansı gölge kaydın daha erken fiyatından değil,
@@ -2082,7 +2085,7 @@ def kesif_raporu_gerekirse_gonder():
     sat.extend(_haftalik_guc_golge_rapor_satirlari(tamam))
     sat.extend(_erken_5dk_rapor_satirlari(tamam))
 
-    v31_kayitlari = [x for x in tamam if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56"}]
+    v31_kayitlari = [x for x in tamam if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56", "V63"}]
     rel60_gecen = [x for x in v31_kayitlari if x.get("rel60_birlesik_uygun")]
     rel60_diger = [x for x in v31_kayitlari if not x.get("rel60_birlesik_uygun")]
     sat += ["", "⚖️ V32 60DK GÖRECELİ GÜÇ BONUSU"]
@@ -2132,7 +2135,7 @@ def kesif_raporu_gerekirse_gonder():
     sat.append("• Gölge motor yalnız öğrenir; S49 kodunu ve Telegram AL kapılarını otomatik değiştirmez.")
 
     sat += ["", "🧪 H-BEKLE + BTC AYRIŞMA/MOMENTUM GÖLGE TESTİ"]
-    btc_mom_v22_v23 = [x for x in tamam if str(x.get("kod_surumu", "")) in {"V22", "V23", "V24", "V25", "V26", "V27", "V28", "V29", "V30", "V31", "V32", "V54", "V55", "V56"}]
+    btc_mom_v22_v23 = [x for x in tamam if str(x.get("kod_surumu", "")) in {"V22", "V23", "V24", "V25", "V26", "V27", "V28", "V29", "V30", "V31", "V32", "V54", "V55", "V56", "V63"}]
     btc_mom_gruplar = [
         ("BTC≥3.08 + 3dk≥0.31", "btc_mom_bekle_d3"),
         ("BTC≥3.08 + 5dk≥0.32", "btc_mom_bekle_d5"),
@@ -2526,6 +2529,15 @@ def kesif_raporu_gerekirse_gonder():
             sat.append(f"• {ad}: +%5 {a:.2f} | sönen {b:.2f}")
 
     sat += ["", "📌 Motor sadece önerir; kodu otomatik değiştirmez. Bulgular 3 gün sonra yeniden sınanmalıdır."]
+    sat += ["", "🧪 V63 KISA FIRSAT / V11 KURTARMA GÖLGE"]
+    for ad, test in (
+        ("V11 + çift momentum", lambda x: bool(x.get("golge_v11_al")) and float(x.get("d3",0) or 0)>=0.31 and float(x.get("d5",0) or 0)>=0.32),
+        ("V11 + BTC ayrışması", lambda x: bool(x.get("golge_v11_al")) and float(x.get("btc_fark3",0) or 0)>=3.08),
+        ("V11 + BTC ayrışması + 5dk momentum", lambda x: bool(x.get("golge_v11_al")) and float(x.get("btc_fark3",0) or 0)>=3.08 and float(x.get("d5",0) or 0)>=0.32),
+    ):
+        grup = [x for x in tamam if not x.get("telegrama_gonderildi") and test(x)]
+        sat.append(f"• {ad}: n={len(grup)} | +%5 %{_oran5(grup):.1f}" if grup else f"• {ad}: veri yok")
+    sat.append("• Kurtarma profilleri canlı AL üretmez.")
     mesaj="\n".join(sat)
     print(mesaj); telegram_gonder(mesaj)
     KESIF_META["son_rapor"] = planli_ts
@@ -2603,7 +2615,7 @@ def uzun_kesif_toplu_baslat(adaylar, btc_d, piyasa_medyan1, piyasa_medyan3):
             "tamamlandi": False,
             "telegrama_gonderildi": False,
             "kayit_tipi": "piyasa",
-            "kod_surumu": "V56",
+            "kod_surumu": "V63",
             "piyasa_rejim": _rejim_etiketi(piyasa_medyan3),
             "btc_rejim": _rejim_etiketi(float(btc_d.get("3s", 0) or 0)),
             "piyasa_medyan1": round(float(piyasa_medyan1 or 0), 3),
@@ -2758,7 +2770,7 @@ def uzun_kesif_telegram_isaretle(aday):
             "kayit_tipi": "telegram_mesaj",
             "mesaj_kapisi": str(aday.get("mesaj_kapisi", "")),
         "s49_profil": ("ust" if s49_ust_profil(aday) else "elit") if aday.get("mesaj_kapisi") == "s49_ust_duzey" else None,
-            "kod_surumu": "V56",
+            "kod_surumu": "V63",
             "hacim": float(aday.get("hacim", 0) or 0),
             "degisim1": float(aday.get("degisim1", 0) or 0),
             "degisim3": float(aday.get("degisim3", 0) or 0),
@@ -2899,7 +2911,7 @@ def _uzun_neden_performans_satirlari(tamam):
     """V24 sonrası gerçek mesajlarda uzun koşuyu taşıyan nedenleri ayrı ölçer."""
     mesajlanan = [
         x for x in tamam
-        if x.get("telegrama_gonderildi") and str(x.get("kod_surumu", "")) in {"V24", "V25", "V26", "V27", "V28", "V29", "V30", "V31", "V32", "V54", "V55", "V56"}
+        if x.get("telegrama_gonderildi") and str(x.get("kod_surumu", "")) in {"V24", "V25", "V26", "V27", "V28", "V29", "V30", "V31", "V32", "V54", "V55", "V56", "V63"}
     ]
     satirlar = ["", "🧬 UZUN KOŞUDA NEDEN/KOMBİNASYON TESTİ [V24+]"]
     if len(mesajlanan) < 8:
@@ -3186,6 +3198,19 @@ def uzun_trend_raporu_gerekirse_gonder():
     for _, ad, a, b in sorted(farklar, reverse=True)[:4]:
         sat.append(f"• {ad}: üst grup {a:.2f} | diğerleri {b:.2f}")
 
+    sat += ["", "🧪 V63 UZUN TREND PROFİLİ (GÖLGE)"]
+    for ad, test in (
+        ("6s momentum ≥0.83", lambda x: float(x.get("momentum6", 0) or 0) >= 0.83),
+        ("6s momentum ≥0.83 + tek saat payı ≤50", lambda x: float(x.get("momentum6", 0) or 0) >= 0.83 and float(x.get("tek_saat_payi", 0) or 0) <= 50),
+        ("6s momentum + BTC farkı açılıyor", lambda x: float(x.get("momentum6", 0) or 0) >= 0.83 and bool(x.get("btc_fark_ac"))),
+    ):
+        grup = [x for x in tamam if test(x)]
+        dig = [x for x in tamam if not test(x)]
+        sat.append(f"• {ad}: n={len(grup)} | +%10 %{_uzun_oran(grup, 10):.1f} | +%20 %{_uzun_oran(grup, 20):.1f} | diğer n={len(dig)} +%20 %{_uzun_oran(dig, 20):.1f}")
+    sat.append(f"• +%20 diğer kalıcılık profili: {sum(float(x.get('max_getiri',0) or 0)>=20 and not _uzun_istikrarli_mi(x) and not _uzun_sonen_mi(x) for x in tamam)}")
+    sat += ["", "🔎 KAÇAN +%20 GİRİŞ PROFİLLERİ"]
+    for x in sorted(kacan_buyuk, key=lambda x: float(x.get("max_getiri",0) or 0), reverse=True)[:10]:
+        sat.append(f"• {str(x.get('symbol','')).replace('TRY','')}: tepe %{float(x.get('max_getiri',0) or 0):+.1f} | kalite {float(x.get('kod_kalite',0) or 0):.1f} | 6s {float(x.get('momentum6',0) or 0):.2f} | 3/5dk {float(x.get('d3',0) or 0):.2f}/{float(x.get('d5',0) or 0):.2f} | ADX {float(x.get('adx',0) or 0):.1f}")
     kurallar = _uzun_kural_adaylari(tamam, 20)
     sat += ["", "🧠 DOĞRULAMALI KOD ÖNERİLERİ (+%20 / 48s)"]
     if not kurallar:
@@ -3269,9 +3294,12 @@ def al_ogrenme_baslat(
         ):
             return
 
-    simdi = time.time()
+    simdi = aday.get("_takip_zaman", time.time()) if kayit_tipi == "telegram" else time.time()
     teknik = aday.get("teknik") or {}
     kayit = {
+        "takip_mesajlari": aday.get("_takip_mesajlari", {}),
+        "takip_metin": aday.get("_takip_metin", ""),
+        "takip_hedefler": {},
         "symbol": symbol,
         "zaman": simdi,
         "giris": giris,
@@ -3333,7 +3361,7 @@ def al_ogrenme_baslat(
         "hacim_hizlaniyor": bool(aday.get("hacim_hizlaniyor")),
         "btc_farki_aciliyor": bool(aday.get("btc_farki_aciliyor")),
         "neden_ana_sayi": int(aday.get("neden_ana_sayi", 0) or 0),
-        "kod_surumu": "V56",
+        "kod_surumu": "V63",
         "sinyal_event_id": aday.get("_sinyal_event_id"),
         "gec_kalma_ilk_fiyat": float(aday.get("gec_kalma_ilk_fiyat", giris) or giris),
         "gec_kalma_getiri": float(aday.get("gec_kalma_getiri", 0) or 0),
@@ -3526,7 +3554,7 @@ def v12_kurtarma_guncelle(
             kayit["ortak_onay"] = True
             if not S49_RAPOR_MODU and not any(k.get("mesaj_kapisi") == "v12_kurtarma" for k in hedef_gruplari(simdi).get(symbol, [])):
                 canli = dict(aday, fiyat=guncel_fiyat, mesaj_kapisi="v12_kurtarma", v12_kurtarma=True)
-                if telegram_gonder(f"🛟 V12 teyidi de alındı — {symbol.removesuffix('TRY')}\nTeyit fiyatı: {guncel_fiyat:.8g}"):
+                if takip_al_gonder(canli, f"🛟 V12 teyidi de alındı — {symbol.removesuffix('TRY')}\nTeyit fiyatı: {guncel_fiyat:.8g}"):
                     canli["_sinyal_event_id"] = _sinyal_sira_ekle(symbol, guncel_fiyat)
                     al_ogrenme_baslat(canli, btc_d, piyasa_fiyatlari, piyasa_medyan3, btc_giris)
                     kayit["telegram_gonderildi"] = True
@@ -3541,7 +3569,7 @@ def v12_kurtarma_guncelle(
                      f"5dk teyit: %{getiri:+.2f} | Neden: 6/6\n"
                      f"3dk: %{d3:+.2f} | 5dk: %{d5:+.2f}\n"
                      "V12 onayı • Fiyat korundu • Momentum pozitif • Risk uygun")
-            if telegram_gonder(metin):
+            if takip_al_gonder(canli, metin):
                 canli["_sinyal_event_id"] = _sinyal_sira_ekle(symbol, guncel_fiyat)
                 al_ogrenme_baslat(canli, btc_d, piyasa_fiyatlari, piyasa_medyan3, btc_giris)
                 kesif_telegram_isaretle(canli)
@@ -3579,31 +3607,13 @@ def v12_kurtarma_guncelle(
             "ilk_risk": str(aday.get("risk", "")),
             "ilk_v12_neden": str(aday.get("golge_v12_neden", "")),
             "ilk_s49_karar": str(aday.get("karar", "")),
-            "kod_surumu": "V56",
+            "kod_surumu": "V63",
         })
         print(f"[V12 KURTARMA KUYRUK] {symbol} | fiyat={ilk_fiyat:.4f}")
         degisti = True
 
     if degisti:
         _v12_kurtarma_kaydet()
-
-
-def s49_buyuk_hareket_adayi(aday):
-    """Deneysel TRUMP tipi profil; yalnız mevcut canlı mesajı vurgular."""
-    mikro = aday.get("mikro") or {}
-    teknik = aday.get("teknik") or {}
-    d3 = float(mikro.get("d3", 0) or 0)
-    d5 = float(mikro.get("d5", 0) or 0)
-    return (aday.get("mesaj_kapisi") == "s49_ust_duzey"
-            and float(aday.get("kod_oneri_kalite", 0) or 0) >= 90
-            and float(aday.get("ai_skoru", 0) or 0) >= 95
-            and float(aday.get("devam_gucu", 0) or 0) >= 80
-            and int(aday.get("neden_ana_sayi", 0) or 0) >= 4
-            and bool(aday.get("basamakli_trend") and aday.get("btc_farki_aciliyor")
-                     and aday.get("momentum_hizlaniyor"))
-            and bool(aday.get("kod_oneri_d3_ok") and aday.get("kod_oneri_d5_ok"))
-            and 30 <= float(teknik.get("adx", 0) or 0) <= 48.01
-            and d3 >= 0.31 and d5 >= 0.80 and d3 <= d5)
 
 
 def s49_ust_profil(aday):
@@ -3614,7 +3624,10 @@ def s49_ust_profil(aday):
             and float(aday.get("devam_gucu", 0) or 0) >= 80
             and bool(aday.get("kod_oneri_d3_ok") and aday.get("kod_oneri_d5_ok"))
             and float(mikro.get("d3", 0) or 0) >= 0.90
-            and float(mikro.get("d5", 0) or 0) >= 0.90)
+            and (float(mikro.get("d5", 0) or 0) >= 0.90
+                 or (float(mikro.get("d5", 0) or 0) >= 0.80
+                     and float(aday.get("devam_gucu", 0) or 0) >= 90
+                     and bool(aday.get("btc_farki_aciliyor")))))
 
 
 def mesaj_kapisi_etiketi(mesaj_kapisi):
@@ -3645,33 +3658,90 @@ def hedef_gruplari(simdi):
     return gruplar
 
 
+def takip_saat(t):
+    return time.strftime("%d.%m %H:%M:%S", time.gmtime(t + 10800))
+
+
+def takip_sure(t, now):
+    m = max(0, int(now-t)//60)
+    return f"{m//60}sa {m%60}dk" if m >= 60 else f"{m}dk"
+
+
+def takip_api(method, payload):
+    if not BOT_TOKEN:
+        return None
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/{method}", json=payload, timeout=10)
+        d = r.json()
+        if d.get("ok"):
+            return d.get("result")
+        if method == "editMessageText" and "message is not modified" in d.get("description", ""):
+            return True
+    except Exception as e:
+        print("Takip Telegram", type(e).__name__)
+    return None
+
+
+def takip_al_gonder(aday, metin):
+    now = time.time()
+    metin = metin.strip() + f"\n🕒 AL: {takip_saat(now)} TR"
+    ids = {}
+    for chat in dict.fromkeys(map(str, CHAT_IDS)):
+        r = takip_api("sendMessage", {"chat_id": chat, "text": metin})
+        if isinstance(r, dict):
+            ids[chat] = r["message_id"]
+    aday.update(_takip_zaman=now, _takip_mesajlari=ids, _takip_metin=metin)
+    return bool(ids)
+
+
 def hedef_ortak_bildir(fiyatlar, simdi):
     degisti = False
     for symbol, grup in hedef_gruplari(simdi).items():
         fiyat = fiyatlar.get(symbol)
         if not fiyat:
             continue
-        bildirilen = {h for k in grup for h in (k.get("bildirilen_hedefler") or [])}
-        getiriler = [(k, _pct(fiyat, float(k["giris"]))) for k in grup]
-        for hedef in AL_BILDIR_HEDEFLER:
-            if hedef in bildirilen or max(g for k, g in getiriler) < hedef:
-                continue
-            satir = [f"🎯 +%{hedef:.0f} HEDEF GÖRÜLDÜ — {symbol.removesuffix('TRY')}", f"Güncel: {fiyat:.4f}"]
-            for k, g in getiriler:
-                etiket = mesaj_kapisi_etiketi(k.get("mesaj_kapisi"))
-                if k.get("s49_profil") in {"ust", "elit"}:
-                    etiket = "💎💎 S49 ÜST DÜZEY FIRSAT" if k["s49_profil"] == "ust" else "💎 S49 ELİT FIRSAT"
-                satir.append(f"{etiket}: {float(k['giris']):.4f} | %{g:+.2f}")
-            if telegram_gonder("\n".join(satir)):
-                bildirilen.add(hedef)
-                degisti = True
-        for k, g in getiriler:
-            if g >= 5 and not k.get("tamamlandi"):
+        for k in grup:
+            giris, t = float(k["giris"]), float(k["zaman"])
+            g = _pct(fiyat, giris)
+            hits = k.setdefault("takip_hedefler", {})
+            eski = set(k.get("bildirilen_hedefler") or [])
+            for h in AL_BILDIR_HEDEFLER:
+                if g >= h and str(int(h)) not in hits and h not in eski:
+                    hits[str(int(h))] = {"t": simdi, "fiyat": fiyat}
+                    degisti = True
+            if g >= 5 and not k.get("kar_mesaji_gonderildi"):
                 _sinyal_sira_hit5_isaretle(symbol, k.get("sinyal_event_id"))
-            if set(k.get("bildirilen_hedefler") or []) != bildirilen:
-                k["bildirilen_hedefler"] = sorted(bildirilen)
+                k["kar_mesaji_gonderildi"] = True
                 degisti = True
-            k["kar_mesaji_gonderildi"] = 5.0 in bildirilen
+            if not hits:
+                continue
+            peak = max(float(k.get("takip_tepe", 0)), g)
+            k["takip_tepe"] = peak
+            ids = k.setdefault("takip_mesajlari", {})
+            delivered = k.setdefault("takip_teslim", {})
+            base = k.get("takip_metin") or f"{mesaj_kapisi_etiketi(k.get('mesaj_kapisi'))} — {symbol.removesuffix('TRY')}\n💰 Giriş: {giris:.8g} TL\n🕒 AL: {takip_saat(t)} TR"
+            lines = [base, f"\n📈 En yüksek kaydedilen: %{peak:+.2f}"]
+            for h, v in sorted(hits.items(), key=lambda x:int(x[0])):
+                lines.append(f"✅ +%{h} | {takip_saat(v['t'])} | {takip_sure(t,v['t'])}")
+            for chat in dict.fromkeys(map(str, CHAT_IDS)):
+                done = set(delivered.get(chat, []))
+                todo = sorted(set(hits)-done, key=int)
+                if not todo:
+                    continue
+                root = ids.get(chat)
+                if root and not takip_api("editMessageText", {"chat_id":chat,"message_id":root,"text":"\n".join(lines)}):
+                    root = None
+                if not root:
+                    r = takip_api("sendMessage", {"chat_id":chat,"text":"\n".join(lines)})
+                    if not isinstance(r,dict): continue
+                    root = ids[chat] = r["message_id"]
+                    degisti = True
+                h = todo[-1]; v = hits[h]
+                msg = f"🎯 +%{h} HEDEF GÖRÜLDÜ — {symbol.removesuffix('TRY')}\nGiriş: {giris:.8g} TL | AL: {takip_saat(t)}\nGörülen: {v['fiyat']:.8g} TL | %{_pct(v['fiyat'],giris):+.2f}\nSüre: {takip_sure(t,v['t'])}"
+                if takip_api("sendMessage", {"chat_id":chat,"text":msg,"reply_parameters":{"message_id":root,"allow_sending_without_reply":True}}):
+                    delivered[chat] = sorted(done | set(todo), key=int)
+                    degisti = True
+            k["bildirilen_hedefler"] = sorted(eski | {float(h) for h in hits if all(h in delivered.get(chat,[]) for chat in map(str,CHAT_IDS))})
     return degisti
 
 
@@ -3779,7 +3849,7 @@ def iki_asamali_teyit_guncelle(adaylar, fiyatlar, simdi=None):
     degisti = False
 
     for k in AL_OGRENME_KAYITLARI:
-        if k.get("tamamlandi") or str(k.get("kod_surumu", "")) not in {"V31", "V32", "V54", "V55", "V56"}:
+        if k.get("tamamlandi") or str(k.get("kod_surumu", "")) not in {"V31", "V32", "V54", "V55", "V56", "V63"}:
             continue
         baslangic = float(k.get("zaman", 0) or 0)
         gecen = simdi - baslangic
@@ -3850,7 +3920,7 @@ def iki_asamali_teyit_raporu(tamam):
     """V27 gölge teyitlerinin gerçek sonuç karşılaştırmasını üretir."""
     v27 = [
         x for x in tamam
-        if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56"}
+        if str(x.get("kod_surumu", "")) in {"V31", "V32", "V54", "V55", "V56", "V63"}
         and str(x.get("teyit_deneyi", "")) in {"V31_5_10dk_golge", "V32_5_10dk_golge"}
     ]
     satirlar = ["⏱️ V32 5/10 DK GÖLGE TEYİT DENEYİ"]
@@ -4266,12 +4336,12 @@ def yuzde5_basariraporu_gerekirse_gonder():
     yol_satirlari.append("• %2 gölge testi ilk teknik gözlem fiyatını; canlı devam testi mesaj fiyatını kullanır. %2 tek başına yeni canlı kapı değildir.")
     gercek = _gercek_telegram_kayitlari(pencere_bas, pencere_son)
     for yol, ad, profil in (("s49_ust_duzey", "💎💎 Üst Düzey", "ust"), ("s49_ust_duzey", "💎 Elit", "elit"), ("v12_kurtarma", "🛟 V12 Teyitli", None)):
-        g = [x for x in gercek if x.get("mesaj_kapisi") == yol and x.get("kod_surumu") in {"V55", "V56"} and (profil is None or x.get("s49_profil") == profil) and x.get("tamamlandi")]
+        g = [x for x in gercek if x.get("mesaj_kapisi") == yol and x.get("kod_surumu") in {"V55", "V56", "V63"} and (profil is None or x.get("s49_profil") == profil) and x.get("tamamlandi")]
         if g:
             n = len(g)
-            oran = lambda h: 100 * sum(float(x.get("max_getiri", 0) or 0) >= h for x in g) / n
-            yanlis = 100 * sum(float(x.get("max_getiri", 0) or 0) < 5 and float(x.get("min_getiri", 0) or 0) <= AL_YANLIS_SINYAL_ESIK for x in g) / n
-            yol_satirlari.append(f"• V55/V56 gerçek {ad}: n={n} | +%3 %{oran(3):.1f} | +%5 %{oran(5):.1f} | +%10 %{oran(10):.1f} | yanlış %{yanlis:.1f}")
+            profil_oran = lambda h: 100 * sum(float(x.get("max_getiri", 0) or 0) >= h for x in g) / n
+            profil_yanlis = 100 * sum(float(x.get("max_getiri", 0) or 0) < 5 and float(x.get("min_getiri", 0) or 0) <= AL_YANLIS_SINYAL_ESIK for x in g) / n
+            yol_satirlari.append(f"• V55/V56 gerçek {ad}: n={n} | +%3 %{profil_oran(3):.1f} | +%5 %{profil_oran(5):.1f} | +%10 %{profil_oran(10):.1f} | yanlış %{profil_yanlis:.1f}")
         else:
             yol_satirlari.append(f"• V55/V56 gerçek {ad}: tamamlanan yok")
     ortak_v12 = [k for k in V12_KURTARMA_BEKLEYEN if k.get("ortak_onay") and k.get("olcum_durumu") == "tamamlandi" and pencere_bas <= float(k.get("teyit_zamani", 0) or 0) < pencere_son]
@@ -4536,7 +4606,7 @@ def _telegram_mesaj_parcalari(mesaj, limit=3900):
 
 def telegram_gonder(mesaj):
     if not BOT_TOKEN:
-        print("TELEGRAM_BOT_TOKEN bulunamadı. Railway Variables kontrol et.")
+        print("BOT_TOKEN bulunamadı. Railway Variables kontrol et.")
         return
 
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -4854,10 +4924,19 @@ def kod_onerisi_kalite_katmani(aday, piyasa_medyan3=0.0):
     haftalik_birlesik_ok = haftalik_adx_ok and haftalik_guc_ok
     haftalik_guc_bonus = HAFTALIK_GUC_BONUS if haftalik_guc_ok else 0.0
 
+    # V63: momentum/BTC support; correlated risks are not stacked.
+    v63_bonus = (3.0 if d3_ok and d5_ok and aday.get("btc_farki_aciliyor")
+                 else 1.5 if d3_ok and d5_ok else 0.0)
+    v63_risk = sum((adx > 48.01, btc_fark3 > 7.25, coin_piyasa_60 > 4.64))
+    v63_ceza = min(3.0, 1.5 * v63_risk) if v63_risk >= 2 else 0.0
+    if rejim == "Güçlü" and kal_bant == 100:
+        v63_ceza = max(v63_ceza, 2.0)
+    aday["v63_bonus"] = v63_bonus
+    aday["v63_ceza"] = v63_ceza
     kalite = round(max(0.0, min(100.0,
         d3_puan + d5_puan + genel_puan + momentum_puan + kal_puan
         + birlesik_momentum_bonus + genel_bonus + lider_d3_bonus + rel60_bonus
-        + haftalik_guc_bonus
+        + haftalik_guc_bonus + v63_bonus - v63_ceza
     )), 1)
     kalite_etiket = "🔥 ÇOK GÜÇLÜ" if kalite >= 85 else ("✅ GÜÇLÜ" if kalite >= KOD_ONERI_KALITE_MIN else "🟡 ZAYIF")
 
@@ -6108,7 +6187,7 @@ def paper_load():
 
 def paper_allowed(regime, profile, category):
     if regime in ('Güçlü','Çok Güçlü'): return True
-    return regime == 'Yatay' and (profile == 'ust' or (profile == 'elit' and ('Elit' in category or 'Yıldız' in category)))
+    return regime == 'Yatay' and (profile == 'ust' or (profile == 'elit' and (category.strip() in ('🔥 Elit Roket','⭐ Yıldız','Elit Roket','Yıldız','Elit Yıldız','Elit Elit','🔥 Elit Elit'))))
 
 def paper_current_regime():
     return PAPER_REGIME if time.time()-PAPER_REGIME_TIME <= 900 else None
@@ -6180,8 +6259,8 @@ def paper_tick(ticker):
                     b['closed'].append({'symbol':s,'net':p['proceeds']-20000,'reason':reason,'peak':p['peak'],'time':now,'entry':p['entry'],'exit':bid,'entry_time':p['time'],'sales':p.get('sales',[]),'regime':p.get('regime'),'category':p.get('category'),'source':p.get('source')}); del b['open'][s]
         equity=b['cash']+sum(p['qty']*p['last']*(1-PAPER_FEE) for p in b['open'].values()); b['peak']=max(b['peak'],equity); b['dd']=max(b['dd'],100*(1-equity/b['peak']))
     paper_save()
-    if False:  # V61 sade: günlük sanal işlem raporu kapalı
-        lines=['📊 S49 V61 SANAL EMİR — 80.000 TL / portföy']
+    if now-PAPER['report']>=86400:
+        lines=['📊 S49 V63 SANAL EMİR — 80.000 TL / portföy']
         for key,b in PAPER['books'].items():
             equity=b['cash']+sum(p['qty']*p['last']*(1-PAPER_FEE) for p in b['open'].values()); net=sum(x['net'] for x in b['closed']); wins=sum(x['net']>0 for x in b['closed'])
             lines.append(f"{key}: net {net:+.0f} TL | portföy {equity:.0f} | {wins}/{len(b['closed'])} kazanan | açık {len(b['open'])} | DD %{b['dd']:.1f} | atlanan {b['skipped']}")
@@ -6221,8 +6300,22 @@ def paper_safe(fn,*args):
     except Exception as e: print('[SANAL EMIR HATA]',repr(e))
 
 
-# V61 sade: başlangıç Telegram bildirimi kapalı.
-print("S49 V61 SADE CANLI — raporlar kapalı")
+# Başlangıçta yalnızca tarayıcı durumunu bildirir; emir veya pozisyon yönetimi yoktur.
+if S49_RAPOR_MODU:
+    telegram_gonder(
+        "✅ S49 RAPOR MODU başladı. Canlı Üst Düzey ve +%3/+%5/+%7 hedef mesajları kapalı; "
+        "keşif, 3 günlük başarı ve uzun trend raporları çalışıyor."
+    )
+else:
+    telegram_gonder(
+        "✅ S49 ÜST DÜZEY CANLI MOD başladı.\n"
+        "💎💎 Üst Düzey, 💎 Elit ve 🛟 V12 Teyitli canlı.\n"
+        "🟢 Seçili AL, ⚡ normal S49 Fırsat ve diğer yollar gölgede ölçülür.\n"
+        "🚀 İlk gözlemden +%2 üzeri hareket Güçlü Devam olarak etiketlenir; veto edilmez.\n"
+        "🧪 V63 sanal emir (piyasa filtreli, sabit stop yok, günlük işlem raporu): 80.000 TL / portföy, 20.000 TL / işlem.\n"
+        "🎯 48 saat hedef takibi: +%3 / 5 / 7 / 10 / 15 / 20 / 30 / 40 / 50. Coin başına ortak bildirim. Gerçek emir yok."
+    )
+
 
 while True:
     try:
@@ -6253,6 +6346,14 @@ while True:
         kesif_gozlem_guncelle(ticker)
         uzun_kesif_guncelle(ticker)
         # V24: Rejim/seçicilik öğrenmesi sürer; günlük Telegram raporu kapalıdır.
+        # Rapor hatası canlı taramayı durdurmasın.
+        for _rapor_fn in (yuzde5_basariraporu_gerekirse_gonder, kesif_raporu_gerekirse_gonder, uzun_trend_raporu_gerekirse_gonder):
+            try:
+                _rapor_fn()
+            except Exception as _rapor_hata:
+                print("[RAPOR HATA]", _rapor_fn.__name__, repr(_rapor_hata))
+                import traceback
+                traceback.print_exc()
 
         ticker_fiyat_haritasi = {}
         for _coin in ticker:
@@ -7434,13 +7535,6 @@ while True:
                         if a.get("mesaj_kapisi") == "s49_ust_duzey"
                         else ""
                     )
-                    if s49_buyuk_hareket_adayi(a):
-                        s49_ust_duzey_baslik = (
-                            "🚨🚀 BÜYÜK HAREKET ADAYI — " + gorunen_coin + " 🚀🚨\n"
-                            "🔥 Dengeli momentum + basamaklı trend + BTC ayrışması\n"
-                            "🎯 +%20/+%30 potansiyel profili (deneysel, garanti değil)\n"
-                            + s49_ust_duzey_baslik
-                        )
                     guclu_devam_baslik = (
                         ""
                         if a.get("s49_guclu_devam")
@@ -7503,7 +7597,7 @@ while True:
                         if a.get("kod_oneri_rel60_uygun")
                         else ""
                     )
-                    mesaj += (
+                    a["_takip_taslak"] = (
                         f"{guclu_devam_baslik}{guclu_erken_baslik}{mikro_erken_baslik}{v_donus_baslik}{secili_al_baslik}{s49_ust_duzey_baslik}{s49_firsat_baslik}{dusen_piyasa_baslik}"
                         f"{sira_prefix} {gorunen_coin} | {a.get('radar_kategori', '')} + 🟢 AL{onceki_5_etiket}\n"
                         f"💰 Fiyat: {round(a['fiyat'], 4)}\n"
@@ -7516,6 +7610,7 @@ while True:
                         + rel60_satir
                         + f"Hacim: {a.get('hacim', 0)}x | 3dk: %{d3:+.2f} | 5dk: %{d5:+.2f}\n\n"
                     )
+                    mesaj += a["_takip_taslak"]
                 print(mesaj)
                 if S49_RAPOR_MODU:
                     print(
@@ -7530,11 +7625,13 @@ while True:
                             mesaj_kapisi=_g.get("mesaj_kapisi", ""),
                         )
                 else:
-                    teslim = telegram_gonder(mesaj)
-                    if not teslim:
-                        for _g in gonderilecekler:
+                    teslim_edilen = []
+                    for _g in gonderilecekler:
+                        if takip_al_gonder(_g, _g["_takip_taslak"]):
+                            teslim_edilen.append(_g)
+                        else:
                             son_ai_kararlar.pop(_g.get("symbol"), None)
-                        gonderilecekler = []
+                    gonderilecekler = teslim_edilen
                     for _g in gonderilecekler:
                         # Event id önce üretilir; gerçek AL kaydı ile Telegram'dan
                         # önceki gölge gözlem aynı sinyal üzerinde karşılaştırılır.
@@ -7591,4 +7688,6 @@ while True:
 
     except Exception as e:
         print("Bot genel hata:", e)
+        import traceback
+        traceback.print_exc()
         time.sleep(30)
