@@ -69,7 +69,7 @@ import feedparser
 import statistics
 
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or os.getenv("BOT_TOKEN", "").strip()
 
 # TEK BOT DÜZENİ
 # S49 varsayılan olarak seçici canlı modda çalışır: Telegram'a yalnız Üst Düzey
@@ -80,7 +80,7 @@ S49_RAPOR_MODU = os.getenv("S49_RAPOR_MODU", "0").strip().lower() not in {
 S49_RAPOR_KAYIT_TIPI = "s49_rapor_adayi"
 S49_ALT_YOL_GOLGE_KAYIT_TIPI = "s49_alt_yol_golge"
 
-CHAT_IDS = [2097448038]
+CHAT_IDS = [2097448038, 860235800]
 
 TARAMA_SURESI = 60
 KAR_TAKIP_SURESI = 15          # Açık AL sinyallerinde +%5 kontrolü
@@ -4606,7 +4606,7 @@ def _telegram_mesaj_parcalari(mesaj, limit=3900):
 
 def telegram_gonder(mesaj):
     if not BOT_TOKEN:
-        print("BOT_TOKEN bulunamadı. Railway Variables kontrol et.")
+        print("TELEGRAM_BOT_TOKEN veya BOT_TOKEN bulunamadı. Railway Variables kontrol et.")
         return
 
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
