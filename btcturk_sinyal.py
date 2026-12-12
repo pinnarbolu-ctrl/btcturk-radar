@@ -2757,6 +2757,10 @@ def uzun_kesif_telegram_isaretle(aday):
             "telegram_gonderim_zamani": simdi,
             "kayit_tipi": "telegram_mesaj",
             "mesaj_kapisi": str(aday.get("mesaj_kapisi", "")),
+        "s49_akis": aday.get("s49_akis"),
+        "s49_buyuk_eski": aday.get("s49_buyuk_eski"),
+        "s49_buyuk_yeni": aday.get("s49_buyuk_yeni"),
+        "s49_seviye": aday.get("s49_seviye"),
         "s49_profil": ("ust" if s49_ust_profil(aday) else "elit") if aday.get("mesaj_kapisi") == "s49_ust_duzey" else None,
             "kod_surumu": "V56",
             "hacim": float(aday.get("hacim", 0) or 0),
@@ -3302,6 +3306,10 @@ def al_ogrenme_baslat(
         "kalicilik": float(aday.get("kalicilik_skoru", 0) or 0),
         "kategori": aday.get("radar_kategori", ""),
         "mesaj_kapisi": str(aday.get("mesaj_kapisi", "")),
+        "s49_akis": aday.get("s49_akis"),
+        "s49_buyuk_eski": aday.get("s49_buyuk_eski"),
+        "s49_buyuk_yeni": aday.get("s49_buyuk_yeni"),
+        "s49_seviye": aday.get("s49_seviye"),
         "s49_profil": ("ust" if s49_ust_profil(aday) else "elit") if aday.get("mesaj_kapisi") == "s49_ust_duzey" else None,
         "s49_firsat_mesaj": bool(aday.get("s49_firsat_mesaj")),
         "s49_firsat_rel60": bool(aday.get("s49_firsat_rel60")),
@@ -3588,6 +3596,76 @@ def v12_kurtarma_guncelle(
         _v12_kurtarma_kaydet()
 
 
+def s49_akis_olc(aday):
+    """Public market data; incomplete windows never count as zero volume."""
+    import math
+    def num(x):
+        v=float(x)
+        if not math.isfinite(v): raise ValueError('nonfinite')
+        return v
+    out={}
+    try:
+        sym=aday['symbol']
+        r=requests.get('https://api.btcturk.com/api/v2/orderbook',params={'pairSymbol':sym,'limit':10},timeout=3)
+        r.raise_for_status(); b=r.json()['data']
+        bids=sorted([(num(x[0]),num(x[1])) for x in b['bids'] if num(x[0])>0 and num(x[1])>0],reverse=True)
+        asks=sorted([(num(x[0]),num(x[1])) for x in b['asks'] if num(x[0])>0 and num(x[1])>0])
+        bid,ask=bids[0][0],asks[0][0]
+        if ask<bid: raise ValueError('crossed book')
+        out.update(derinlik=sum(p*q for p,q in bids)/sum(p*q for p,q in asks),spread=100*(ask/bid-1),ilk_kademe=bids[0][1]/asks[0][1])
+        r=requests.get('https://api.btcturk.com/api/v2/trades',params={'pairSymbol':sym,'last':50},timeout=3)
+        r.raise_for_status(); now=time.time(); rows=[]; seen=set()
+        for x in r.json()['data']:
+            t=num(x['date']); t=t/1000 if t>1e11 else t
+            p,q=num(x['price']),num(x['amount'])
+            ident=x.get('id',x.get('tradeId'))
+            if ident is not None:
+                if ident in seen: continue
+                seen.add(ident)
+            if p>0 and q>0 and t<=now+2: rows.append((t,p,q))
+        rows.sort()
+        if not rows or now-rows[-1][0]>10: return out
+        prev=None; direction=0; trades=[]
+        for t,p,q in rows:
+            if prev is not None and p!=prev: direction=1 if p>prev else -1
+            trades.append((t,p,p*q,direction)); prev=p
+        for w in (10,20,60):
+            if rows[0][0]>now-w: continue
+            a=[x for x in trades if now-w<=x[0]<=now]
+            if not a: continue
+            total=sum(x[2] for x in a); buy=sum(x[2] for x in a if x[3]>0); sell=sum(x[2] for x in a if x[3]<0)
+            out[str(w)]={'tl':total,'net_tahmin':buy-sell,'alici_tahmin':buy/total,'yon_kapsama':(buy+sell)/total,'adet':len(a)}
+        a=[x for x in trades if now-20<=x[0]<=now]
+        if '20' in out and a:
+            out['koruma']=100*(a[-1][1]/max(x[1] for x in a)-1)
+            out['iki_dilim']=all(sum(x[2]*x[3] for x in a if lo<=x[0]<hi)>0 for lo,hi in ((now-20,now-10),(now-10,now+0.001)))
+            out['fiyat_farki']=100*(a[-1][1]/float(aday['fiyat'])-1)
+    except Exception as e:
+        print('[S49 AKIS]',aday.get('symbol'),type(e).__name__)
+    return out
+
+
+def s49_akis_teyit(m):
+    a=m.get('20') or {}
+    return bool(a.get('adet',0)>=5 and a.get('yon_kapsama',0)>=.8 and a.get('alici_tahmin',0)>=.65 and a.get('net_tahmin',0)>0 and m.get('iki_dilim') and m.get('koruma',-999)>=-.30 and abs(m.get('fiyat_farki',999))<=.30 and 0<=m.get('spread',999)<=.30 and m.get('derinlik',0)>=1.2)
+
+
+def s49_seviye_belirle(a, akis_ok):
+    # Existing AL admission is unchanged; this only ranks accepted candidates.
+    return 1 if s49_ust_profil(a) or a.get('s49_buyuk_yeni') or (akis_ok and float(a.get('kod_oneri_kalite',0) or 0)>=76 and float(a.get('devam_gucu',0) or 0)>=80) else 2
+
+
+def s49_seviye_baslik(seviye):
+    return "💎💎 S49 ÜST DÜZEY FIRSAT" if seviye == 1 else "💎 S49 GÜÇLÜ FIRSAT"
+
+
+def s49_akis_satir(m):
+    a=m.get('20')
+    if not a: return '💵 20sn işlem hacmi: veri kapsamı yetersiz\n'
+    return (f"💵 20sn işlem: {a['tl']:,.0f} TL | Tahmini net alış: {a['net_tahmin']:+,.0f} TL\n"
+            f"📚 Derinlik: {m.get('derinlik',0):.2f}x | Alış sürekliliği: {'var' if m.get('iki_dilim') else 'teyitsiz'}\n")
+
+
 def s49_buyuk_hareket_adayi(aday):
     """Deneysel TRUMP tipi profil; yalnız mevcut canlı mesajı vurgular."""
     mikro = aday.get("mikro") or {}
@@ -3661,6 +3739,8 @@ def hedef_ortak_bildir(fiyatlar, simdi):
                 etiket = mesaj_kapisi_etiketi(k.get("mesaj_kapisi"))
                 if k.get("s49_profil") in {"ust", "elit"}:
                     etiket = "💎💎 S49 ÜST DÜZEY FIRSAT" if k["s49_profil"] == "ust" else "💎 S49 ELİT FIRSAT"
+                if k.get("s49_seviye") in (1, 2):
+                    etiket = s49_seviye_baslik(k["s49_seviye"])
                 satir.append(f"{etiket}: {float(k['giris']):.4f} | %{g:+.2f}")
             if telegram_gonder("\n".join(satir)):
                 bildirilen.add(hedef)
@@ -3696,6 +3776,13 @@ def al_ogrenme_guncelle(ticker):
         symbol = k.get("symbol")
         fiyat = fiyatlar.get(symbol)
         giris = float(k.get("giris", 0) or 0)
+        if k.get('s49_seviye') in (1,2) and fiyat and giris>0 and 0<=simdi-float(k.get('zaman',0))<=AL_BILDIR_SURESI:
+            g=_pct(fiyat,giris)
+            m=k.setdefault('s49_uzun_akis_sonuc',{'tepe':0.,'dip':0.,'son_zaman':0})
+            m['tepe']=max(m['tepe'],g); m['dip']=min(m['dip'],g); m['son_zaman']=simdi
+            for h in (5,10,20,30):
+                if g>=h and m['dip']>-2.5: m.setdefault('temiz_'+str(h),True)
+            degisti=True
         if k.get("tamamlandi"):
             continue
         if fiyat and giris > 0:
@@ -4387,6 +4474,11 @@ def yuzde5_basariraporu_gerekirse_gonder():
     )
 
     print(mesaj)
+    akis_satirlar=['\n📊 İki seviye / 48 saat sonuçları']
+    for seviye in (1,2):
+        grup=[k for k in AL_OGRENME_KAYITLARI if k.get('kayit_tipi')=='telegram' and k.get('s49_seviye')==seviye and pencere_bas-172800<=float(k.get('zaman',0))<pencere_son-172800 and (k.get('s49_uzun_akis_sonuc') or {}).get('son_zaman',0)>=float(k.get('zaman',0))+172800-300]
+        akis_satirlar.append(s49_seviye_baslik(seviye)+' | n='+str(len(grup))+' | '+ ' | '.join(f'+%{h} temiz: {sum(bool(k["s49_uzun_akis_sonuc"].get("temiz_"+str(h))) for k in grup)}' for h in (5,10,20,30)))
+    mesaj+='\n'.join(akis_satirlar)
     telegram_gonder(mesaj)
 
     _YUZDE5_META["son_rapor"] = planli_ts
@@ -6217,8 +6309,7 @@ def paper_strength(adaylar):
     paper_save()
 
 def paper_safe(fn,*args):
-    try: fn(*args)
-    except Exception as e: print('[SANAL EMIR HATA]',repr(e))
+    return  # Sanal emir ve portfoy bildirimi kapali.
 
 
 # V61 sade: başlangıç Telegram bildirimi kapalı.
@@ -7434,13 +7525,14 @@ while True:
                         if a.get("mesaj_kapisi") == "s49_ust_duzey"
                         else ""
                     )
-                    if s49_buyuk_hareket_adayi(a):
-                        s49_ust_duzey_baslik = (
-                            "🚨🚀 BÜYÜK HAREKET ADAYI — " + gorunen_coin + " 🚀🚨\n"
-                            "🔥 Dengeli momentum + basamaklı trend + BTC ayrışması\n"
-                            "🎯 +%20/+%30 potansiyel profili (deneysel, garanti değil)\n"
-                            + s49_ust_duzey_baslik
-                        )
+                    a['s49_buyuk_eski'] = s49_buyuk_hareket_adayi(a)
+                    if not S49_RAPOR_MODU:
+                        a['s49_akis'] = s49_akis_olc(a)
+                    akis_ok = s49_akis_teyit(a.get('s49_akis', {}))
+                    a['s49_buyuk_yeni'] = bool(a['s49_buyuk_eski'] and akis_ok)
+                    a['s49_seviye'] = s49_seviye_belirle(a, akis_ok)
+                    s49_ust_duzey_baslik = s49_seviye_baslik(a['s49_seviye']) + "\n"
+                    guclu_erken_baslik = mikro_erken_baslik = v_donus_baslik = secili_al_baslik = s49_firsat_baslik = ""
                     guclu_devam_baslik = (
                         ""
                         if a.get("s49_guclu_devam")
@@ -7504,13 +7596,14 @@ while True:
                         else ""
                     )
                     mesaj += (
-                        f"{guclu_devam_baslik}{guclu_erken_baslik}{mikro_erken_baslik}{v_donus_baslik}{secili_al_baslik}{s49_ust_duzey_baslik}{s49_firsat_baslik}{dusen_piyasa_baslik}"
+                        f"{guclu_devam_baslik}{guclu_erken_baslik}{mikro_erken_baslik}{v_donus_baslik}{secili_al_baslik}{s49_ust_duzey_baslik}{s49_firsat_baslik}"
                         f"{sira_prefix} {gorunen_coin} | {a.get('radar_kategori', '')} + 🟢 AL{onceki_5_etiket}\n"
                         f"💰 Fiyat: {round(a['fiyat'], 4)}\n"
                         f"{neden_satir}\n"
                         + guc_ozet_satir
                         + firsat_teyit_satir
                         + ust_duzey_satir
+                        + (s49_akis_satir(a["s49_akis"]) if "s49_akis" in a else "")
                         + (" • ".join(gorunen_nedenler) + "\n" if gorunen_nedenler else "")
                         + v_donus_satir
                         + rel60_satir
