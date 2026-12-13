@@ -2761,7 +2761,7 @@ def uzun_kesif_telegram_isaretle(aday):
         "s49_buyuk_eski": aday.get("s49_buyuk_eski"),
         "s49_buyuk_yeni": aday.get("s49_buyuk_yeni"),
         "s49_seviye": aday.get("s49_seviye"),
-        "s49_profil": ("ust" if s49_ust_profil(aday) else "elit") if aday.get("mesaj_kapisi") == "s49_ust_duzey" else None,
+        "s49_profil": ("ust" if aday.get("s49_seviye") == 1 else "elit") if aday.get("mesaj_kapisi") == "s49_ust_duzey" else None,
             "kod_surumu": "V56",
             "hacim": float(aday.get("hacim", 0) or 0),
             "degisim1": float(aday.get("degisim1", 0) or 0),
@@ -3310,7 +3310,7 @@ def al_ogrenme_baslat(
         "s49_buyuk_eski": aday.get("s49_buyuk_eski"),
         "s49_buyuk_yeni": aday.get("s49_buyuk_yeni"),
         "s49_seviye": aday.get("s49_seviye"),
-        "s49_profil": ("ust" if s49_ust_profil(aday) else "elit") if aday.get("mesaj_kapisi") == "s49_ust_duzey" else None,
+        "s49_profil": ("ust" if aday.get("s49_seviye") == 1 else "elit") if aday.get("mesaj_kapisi") == "s49_ust_duzey" else None,
         "s49_firsat_mesaj": bool(aday.get("s49_firsat_mesaj")),
         "s49_firsat_rel60": bool(aday.get("s49_firsat_rel60")),
         "s49_firsat_devam": bool(aday.get("s49_firsat_devam")),
@@ -3651,8 +3651,16 @@ def s49_akis_teyit(m):
 
 
 def s49_seviye_belirle(a, akis_ok):
-    # Existing AL admission is unchanged; this only ranks accepted candidates.
-    return 1 if s49_ust_profil(a) or a.get('s49_buyuk_yeni') or (akis_ok and float(a.get('kod_oneri_kalite',0) or 0)>=76 and float(a.get('devam_gucu',0) or 0)>=80) else 2
+    # Upper tier always requires current flow confirmation.
+    return 1 if akis_ok and (s49_ust_profil(a) or a.get('s49_buyuk_yeni') or (float(a.get('kod_oneri_kalite',0) or 0)>=76 and float(a.get('devam_gucu',0) or 0)>=80)) else 2
+
+
+def s49_akis_bekle(m):
+    # Experimental conservative veto: three simultaneous negative signs.
+    a=m.get('20') or {}
+    return bool(a.get('adet',0)>=5 and a.get('yon_kapsama',0)>=.8
+                and a.get('tl',0)>0 and a.get('net_tahmin',0)<=-.15*a['tl']
+                and 0<m.get('derinlik',0)<=.8 and m.get('iki_dilim') is False)
 
 
 def s49_seviye_baslik(seviye):
@@ -7434,8 +7442,7 @@ while True:
                     )
                     continue
 
-                # Gölge ölçümünden sonra normal Telegram akışı devam eder.
-                son_ai_kararlar[symbol] = karar
+                # Only mark AL after the flow gate; a waiting candidate can retry.
 
                 # Aynı AL kararını tekrar gönderme.
                 if onceki_karar == karar:
@@ -7450,6 +7457,15 @@ while True:
                         neden="aktif AL takibi sürüyor; tekrar mesaj engellendi"
                     )
                     continue
+
+                if not S49_RAPOR_MODU:
+                    a['s49_akis'] = s49_akis_olc(a)
+                    if s49_akis_bekle(a['s49_akis']):
+                        son_ai_kararlar[symbol] = "🟡 BEKLE"
+                        al_karar_izi(symbol, "telegram", "GELMEDİ", neden="S49 akış: satış baskısı; yeniden değerlendir")
+                        print(f"[S49 AKIS BEKLE] {symbol}", flush=True)
+                        continue
+                son_ai_kararlar[symbol] = karar
 
                 al_karar_izi(
                     symbol,
@@ -7526,8 +7542,6 @@ while True:
                         else ""
                     )
                     a['s49_buyuk_eski'] = s49_buyuk_hareket_adayi(a)
-                    if not S49_RAPOR_MODU:
-                        a['s49_akis'] = s49_akis_olc(a)
                     akis_ok = s49_akis_teyit(a.get('s49_akis', {}))
                     a['s49_buyuk_yeni'] = bool(a['s49_buyuk_eski'] and akis_ok)
                     a['s49_seviye'] = s49_seviye_belirle(a, akis_ok)
@@ -7573,7 +7587,7 @@ while True:
                     )
                     ust_duzey_satir = (
                         f"💎 Kod Kalitesi {float(a.get('kod_oneri_kalite', 0) or 0):.1f} | "
-                        f"Üst düzey destek {int(a.get('s49_ust_duzey_destek', 0) or 0)}/"
+                        f"Teknik destek {int(a.get('s49_ust_duzey_destek', 0) or 0)}/"
                         f"{int(a.get('s49_ust_duzey_toplam_destek', 5) or 5)}\n"
                         + (
                             "⚠️ Kalıcılık 100: doygunluk/geç hareket riski izleniyor.\n"
