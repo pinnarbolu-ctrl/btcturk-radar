@@ -3356,6 +3356,7 @@ def al_ogrenme_baslat(
         "haftalik_golge_guc_ok": bool(aday.get("haftalik_golge_guc_ok")),
         "haftalik_golge_birlesik_ok": bool(aday.get("haftalik_golge_birlesik_ok")),
         "haftalik_guc_bonus": float(aday.get("haftalik_guc_bonus", 0) or 0),
+        "v12_ust_profil": aday.get("v12_ust_profil"),
         "v12_kurtarma": bool(aday.get("v12_kurtarma")),
         "v12_kurtarma_ilk_fiyat": float(aday.get("v12_kurtarma_ilk_fiyat", 0) or 0),
         "v12_kurtarma_5dk_getiri": float(aday.get("v12_kurtarma_5dk_getiri", 0) or 0),
@@ -3410,6 +3411,11 @@ def _v12_kurtarma_kaydet():
             json.dump(V12_KURTARMA_BEKLEYEN[-1000:], f, ensure_ascii=False)
     except Exception as e:
         print("V12 kurtarma kuyruğu yazılamadı:", e)
+
+
+def v12_ust_profil(kalite, getiri, d3, d5):
+    return (d3 is not None and d5 is not None and kalite >= 70
+            and getiri >= 0.50 and d3 >= 0.15 and d5 >= 0.50)
 
 
 def v12_kurtarma_guncelle(
@@ -3522,6 +3528,9 @@ def v12_kurtarma_guncelle(
             degisti = True
             continue
 
+        kalite = float((aday or {}).get("kod_oneri_kalite", 0) or 0)
+        ust = v12_ust_profil(kalite, getiri, d3, d5)
+        kayit["v12_ust_profil"] = ust
         kayit["durum"] = "golge_onaylandi"
         kayit["neden"] = "5dk fiyat/havuz/momentum/risk teyidi geçti"
         al_karar_izi(
@@ -3543,7 +3552,9 @@ def v12_kurtarma_guncelle(
             canli.update(fiyat=guncel_fiyat, mesaj_kapisi="v12_kurtarma",
                          v12_kurtarma=True, v12_kurtarma_ilk_fiyat=ilk_fiyat,
                          v12_kurtarma_5dk_getiri=getiri, s49_guclu_devam=False)
-            metin = (f"🛟 V12 TEYİTLİ FIRSAT — {symbol.removesuffix('TRY')}\n"
+            canli["v12_ust_profil"] = ust
+            baslik = "🏆 V12 ÜST DÜZEY TEYİTLİ FIRSAT" if ust else "🛟 V12 TEYİTLİ FIRSAT"
+            metin = (f"{baslik} — {symbol.removesuffix('TRY')}\n"
                      f"💰 Fiyat: {guncel_fiyat:.8g} TL\n"
                      f"Kod Kalitesi: {float(canli.get('kod_oneri_kalite', 0) or 0):.1f}\n"
                      f"5dk teyit: %{getiri:+.2f} | Neden: 6/6\n"
@@ -3745,6 +3756,8 @@ def hedef_ortak_bildir(fiyatlar, simdi):
             satir = [f"🎯 +%{hedef:.0f} HEDEF GÖRÜLDÜ — {symbol.removesuffix('TRY')}", f"Güncel: {fiyat:.4f}"]
             for k, g in getiriler:
                 etiket = mesaj_kapisi_etiketi(k.get("mesaj_kapisi"))
+                if k.get("mesaj_kapisi") == "v12_kurtarma" and k.get("v12_ust_profil"):
+                    etiket = "🏆 V12 ÜST DÜZEY TEYİTLİ FIRSAT"
                 if k.get("s49_profil") in {"ust", "elit"}:
                     etiket = "💎💎 S49 ÜST DÜZEY FIRSAT" if k["s49_profil"] == "ust" else "💎 S49 ELİT FIRSAT"
                 if k.get("s49_seviye") in (1, 2):
@@ -4369,6 +4382,16 @@ def yuzde5_basariraporu_gerekirse_gonder():
             yol_satirlari.append(f"• V55/V56 gerçek {ad}: n={n} | +%3 %{oran(3):.1f} | +%5 %{oran(5):.1f} | +%10 %{oran(10):.1f} | yanlış %{yanlis:.1f}")
         else:
             yol_satirlari.append(f"• V55/V56 gerçek {ad}: tamamlanan yok")
+    for ust, ad in ((True, "🏆 V12 Üst Düzey"), (False, "🛟 V12 Normal")):
+        grup = [x for x in gercek if x.get("mesaj_kapisi") == "v12_kurtarma"
+                and x.get("v12_ust_profil") is ust]
+        n = len(grup)
+        if n:
+            hedefler = " | ".join(f"+%{h} %{100*sum(float(x.get('max_getiri', 0) or 0) >= h for x in grup)/n:.1f}" for h in (3, 5, 10))
+            yan = sum(float(x.get("max_getiri", 0) or 0) < 5 and float(x.get("min_getiri", 0) or 0) <= AL_YANLIS_SINYAL_ESIK for x in grup)
+            yol_satirlari.append(f"• {ad} gerçek: n={n} | {hedefler} | yanlış %{100*yan/n:.1f}")
+        else:
+            yol_satirlari.append(f"• {ad} gerçek: tamamlanan yok")
     ortak_v12 = [k for k in V12_KURTARMA_BEKLEYEN if k.get("ortak_onay") and k.get("olcum_durumu") == "tamamlandi" and pencere_bas <= float(k.get("teyit_zamani", 0) or 0) < pencere_son]
     if ortak_v12:
         n = len(ortak_v12)
