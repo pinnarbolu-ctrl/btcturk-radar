@@ -3561,6 +3561,7 @@ def v12_kurtarma_guncelle(
                      f"3dk: %{d3:+.2f} | 5dk: %{d5:+.2f}\n"
                      "V12 onayı • Fiyat korundu • Momentum pozitif • Risk uygun")
             if telegram_gonder(metin):
+                giris_takibe_al(canli)
                 canli["_sinyal_event_id"] = _sinyal_sira_ekle(symbol, guncel_fiyat)
                 al_ogrenme_baslat(canli, btc_d, piyasa_fiyatlari, piyasa_medyan3, btc_giris)
                 kesif_telegram_isaretle(canli)
@@ -6343,8 +6344,80 @@ def paper_safe(fn,*args):
     return  # Sanal emir ve portfoy bildirimi kapali.
 
 
+# V64: independent entry confirmation; never changes original signal or target.
+import threading as _entry_threading
+import math as _entry_math
+_ENTRY_LOCK = _entry_threading.Lock()
+_ENTRY_PENDING = {}
+_ENTRY_STEPS = (30, 60, 180, 300)
+_ENTRY_LOG = os.getenv("S49_GIRIS_LOG", "s49_giris_takip.jsonl")
+
+def giris_kayit(row):
+    try:
+        with open(_ENTRY_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception as e:
+        print("[GIRIS LOG]", type(e).__name__)
+
+def giris_takibe_al(a):
+    try:
+        if S49_RAPOR_MODU: return
+        sym = a.get("symbol"); price = float(a.get("fiyat", 0))
+        if not sym or not _entry_math.isfinite(price) or price <= 0: return
+        with _ENTRY_LOCK:
+            if sym in _ENTRY_PENDING: return
+            _ENTRY_PENDING[sym] = dict(symbol=sym, fiyat=price, start=time.monotonic(), step=0, sent=False, kapisi=a.get("mesaj_kapisi", ""))
+    except Exception as e:
+        print("[GIRIS KUYRUK]", type(e).__name__)
+
+def giris_karar(m, change):
+    if not _entry_math.isfinite(change): return "veri_eksik"
+    if not m.get("20") or "iki_dilim" not in m or "derinlik" not in m: return "veri_eksik"
+    if change > 2: return "gec_hareket"
+    if change < -1: return "geri_cekilme"
+    return "teyit" if s49_akis_teyit(m) else "bekle"
+
+def giris_worker():
+    while True:
+        try:
+            with _ENTRY_LOCK:
+                jobs = list(_ENTRY_PENDING.values())
+            for j in jobs:
+                elapsed = time.monotonic() - j["start"]
+                if elapsed < _ENTRY_STEPS[j["step"]]: continue
+                step = j["step"]
+                # If requests ran slowly, do not fabricate missed snapshots.
+                while step < 3 and elapsed >= _ENTRY_STEPS[step+1]:
+                    giris_kayit(dict(symbol=j["symbol"], saniye=_ENTRY_STEPS[step], durum="olcum_gecikti")); step += 1
+                sym = j["symbol"]; price = None; m = {}; change = None
+                try:
+                    r = requests.get("https://api.btcturk.com/api/v2/ticker", params={"pairSymbol":sym}, timeout=3)
+                    r.raise_for_status()
+                    price = next(float(x["last"]) for x in r.json()["data"] if x.get("pair")==sym)
+                    if not _entry_math.isfinite(price) or price <= 0: raise ValueError("price")
+                    change = 100*(price/j["fiyat"]-1)
+                    m = s49_akis_olc(dict(symbol=sym, fiyat=price))
+                    status = giris_karar(m, change)
+                except Exception as e:
+                    status = "veri_eksik"; print("[GIRIS VERI]", sym, type(e).__name__)
+                giris_kayit(dict(symbol=sym, zaman=time.time(), saniye=_ENTRY_STEPS[step], gercek_saniye=round(elapsed,1), ilk_fiyat=j["fiyat"], fiyat=price, degisim=change, durum=status, akis=m, kapisi=j["kapisi"]))
+                if status == "teyit" and not j["sent"] and elapsed <= 330:
+                    msg = (f"🟢 GİRİŞ TEYİTLENDİ — {sym.removesuffix('TRY')}\n"
+                           f"İlk fırsat: {j['fiyat']:.8g} TL | Güncel: {price:.8g} TL\n"
+                           f"İlk mesaja göre: %{change:+.2f} | Takip: {round(elapsed)}sn\n"
+                           + s49_akis_satir(m) + "Anlık alış baskısı teyitli; hedef garantisi değildir.")
+                    j["sent"] = bool(telegram_gonder(msg))
+                with _ENTRY_LOCK:
+                    if step == 3: _ENTRY_PENDING.pop(sym, None)
+                    else: j["step"] = step+1
+        except Exception as e:
+            print("[GIRIS WORKER]", type(e).__name__)
+        time.sleep(1)
+
 # V61 sade: başlangıç Telegram bildirimi kapalı.
 print("S49 V61 SADE CANLI — raporlar kapalı")
+
+_entry_threading.Thread(target=giris_worker, daemon=True, name="s49-giris").start()
 
 while True:
     try:
@@ -7641,6 +7714,7 @@ while True:
                         + firsat_teyit_satir
                         + ust_duzey_satir
                         + (s49_akis_satir(a["s49_akis"]) if "s49_akis" in a else "")
+                        + ("🟢 Anlık giriş akışı teyitli\n" if s49_akis_teyit(a.get("s49_akis") or {}) else "⏳ Giriş teyidi bekleniyor (5dk takip)\n")
                         + (" • ".join(gorunen_nedenler) + "\n" if gorunen_nedenler else "")
                         + v_donus_satir
                         + rel60_satir
@@ -7666,6 +7740,7 @@ while True:
                             son_ai_kararlar.pop(_g.get("symbol"), None)
                         gonderilecekler = []
                     for _g in gonderilecekler:
+                        giris_takibe_al(_g)
                         # Event id önce üretilir; gerçek AL kaydı ile Telegram'dan
                         # önceki gölge gözlem aynı sinyal üzerinde karşılaştırılır.
                         _g["_sinyal_event_id"] = _sinyal_sira_ekle(
