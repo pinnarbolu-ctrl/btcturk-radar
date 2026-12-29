@@ -3559,7 +3559,7 @@ def v12_kurtarma_guncelle(
                      f"Kod Kalitesi: {float(canli.get('kod_oneri_kalite', 0) or 0):.1f}\n"
                      f"5dk teyit: %{getiri:+.2f} | Neden: 6/6\n"
                      f"3dk: %{d3:+.2f} | 5dk: %{d5:+.2f}\n"
-                     "V12 onayı • Fiyat korundu • Momentum pozitif • Risk uygun")
+                     "V12 onayı • Fiyat korundu • Momentum pozitif • Risk uygun\n" + asama_satir(canli))
             if telegram_gonder(metin):
                 giris_takibe_al(canli)
                 canli["_sinyal_event_id"] = _sinyal_sira_ekle(symbol, guncel_fiyat)
@@ -6352,6 +6352,30 @@ _ENTRY_PENDING = {}
 _ENTRY_STEPS = (30, 60, 180, 300)
 _ENTRY_LOG = os.getenv("S49_GIRIS_LOG", "s49_giris_takip.jsonl")
 
+def hareket_asamasi(d, mikro=None):
+    """Experimental context, only candles available at observation time."""
+    try:
+        o,h,l,c,t = ([float(x) for x in d[k]] for k in ('o','h','l','c','t'))
+        if min(map(len,(o,h,l,c,t))) < 8 or len({len(x) for x in (o,h,l,c,t)}) != 1: return {}
+        if not all(_entry_math.isfinite(x) and x>0 for seq in (o,h,l,c,t) for x in seq): return {}
+        if any(t[i]-t[i-1] != 3600 for i in range(len(t)-7,len(t))): return {}
+        p=c[-1]; peak=max(h[-6:]); low=min(l[-6:]); wick=(h[-1]-max(o[-1],p))/max(h[-1]-l[-1],1e-12)*100
+        r1=(p/c[-2]-1)*100; r3=(p/c[-4]-1)*100; r6=(p/c[-7]-1)*100
+        dd=(1-p/peak)*100; green=0
+        for a,b in zip(reversed(o[:-1]),reversed(c[:-1])):
+            if 0.03 <= (b/a-1)*100 <= 1.5: green+=1
+            else: break
+        m=mikro or {}; mismatch=m.get('d3',0)>0 and m.get('d5',0)<0
+        risk=(r1>=5 or r3>=8 or r6>=12) and (dd>=3 or wick>=40 or mismatch)
+        return dict(r1=r1,r3=r3,r6=r6,dd=dd,wick=wick,green=green,risk=risk,peak=peak,low=low,mismatch=mismatch)
+    except (KeyError,TypeError,ValueError,IndexError,ZeroDivisionError): return {}
+
+def asama_satir(a):
+    x=a.get('hareket_asamasi') or {}
+    if not x: return '⚪ Hareket aşaması: veri eksik\n'
+    return (f"{'⚠️ Geç giriş riski — bekle' if x['risk'] else '🔎 Hareket aşaması (deneysel)'}\n"
+            f"1/3/6s: %{x['r1']:+.1f}/%{x['r3']:+.1f}/%{x['r6']:+.1f} | Zirveden: -%{x['dd']:.1f} | Üst fitil: %{x['wick']:.0f}\n")
+
 def giris_kayit(row):
     try:
         with open(_ENTRY_LOG, "a", encoding="utf-8") as f:
@@ -6366,7 +6390,7 @@ def giris_takibe_al(a):
         if not sym or not _entry_math.isfinite(price) or price <= 0: return
         with _ENTRY_LOCK:
             if sym in _ENTRY_PENDING: return
-            _ENTRY_PENDING[sym] = dict(symbol=sym, fiyat=price, start=time.monotonic(), step=0, sent=False, kapisi=a.get("mesaj_kapisi", ""))
+            _ENTRY_PENDING[sym] = dict(symbol=sym, fiyat=price, start=time.monotonic(), step=0, sent=False, kapisi=a.get("mesaj_kapisi", ""), asama=a.get("hareket_asamasi") or {}, onceki_teyit=None)
     except Exception as e:
         print("[GIRIS KUYRUK]", type(e).__name__)
 
@@ -6398,9 +6422,16 @@ def giris_worker():
                     change = 100*(price/j["fiyat"]-1)
                     m = s49_akis_olc(dict(symbol=sym, fiyat=price))
                     status = giris_karar(m, change)
+                    if j['asama'].get('risk'):
+                        if status == 'teyit':
+                            prev=j['onceki_teyit']
+                            j['onceki_teyit']=price
+                            if step < 2 or prev is None or price < prev or change < 0:
+                                status='gec_risk_bekle'
+                        else: j['onceki_teyit']=None
                 except Exception as e:
                     status = "veri_eksik"; print("[GIRIS VERI]", sym, type(e).__name__)
-                giris_kayit(dict(symbol=sym, zaman=time.time(), saniye=_ENTRY_STEPS[step], gercek_saniye=round(elapsed,1), ilk_fiyat=j["fiyat"], fiyat=price, degisim=change, durum=status, akis=m, kapisi=j["kapisi"]))
+                giris_kayit(dict(symbol=sym, zaman=time.time(), saniye=_ENTRY_STEPS[step], gercek_saniye=round(elapsed,1), ilk_fiyat=j["fiyat"], fiyat=price, degisim=change, durum=status, akis=m, kapisi=j["kapisi"], hareket_asamasi=j["asama"]))
                 if status == "teyit" and not j["sent"] and elapsed <= 330:
                     msg = (f"🟢 GİRİŞ TEYİTLENDİ — {sym.removesuffix('TRY')}\n"
                            f"İlk fırsat: {j['fiyat']:.8g} TL | Güncel: {price:.8g} TL\n"
@@ -6413,6 +6444,75 @@ def giris_worker():
         except Exception as e:
             print("[GIRIS WORKER]", type(e).__name__)
         time.sleep(1)
+
+# V66: independent experimental candle paths; separate 3h tracking.
+_V66_FILE = os.getenv('S49_V66_STATE', 's49_v66_state.json')
+try:
+    with open(_V66_FILE, encoding='utf-8') as f: _V66 = json.load(f)
+    if not isinstance(_V66, dict): _V66 = {}
+except (OSError, ValueError): _V66 = {}
+
+def v66_save():
+    with open(_V66_FILE+'.tmp','w',encoding='utf-8') as f: json.dump(_V66,f,ensure_ascii=False)
+    os.replace(_V66_FILE+'.tmp',_V66_FILE)
+
+def v66_profile(d, p, now):
+    try:
+        rows = [tuple(map(float,r)) for r in zip(*(d[k] for k in ('t','o','h','l','c','v')))]
+        rows = [r for r in rows if r[0]+3600 <= now][-12:]
+        if len(rows)<8 or any(not all(_entry_math.isfinite(x) for x in r) or min(r[1:5])<=0 or r[2]<max(r[1],r[4]) or r[3]>min(r[1],r[4]) or r[5]<0 for r in rows): return None
+        if any(b[0]-a[0]!=3600 for a,b in zip(rows,rows[1:])) or now-rows[-1][0]>7200 or p<=0: return None
+        green=0
+        for r in reversed(rows):
+            if .03 <= (r[4]/r[1]-1)*100 <= 1.5: green+=1
+            else: break
+        if 2<=green<=4:
+            run=rows[-green:]; base=rows[-green-4:-green]
+            rise=(p/run[0][1]-1)*100
+            if len(base)==4 and max(r[2] for r in base)/min(r[3] for r in base)<=1.05 and .15<=rise<=3 and p>=run[-1][4]*.998 and run[-1][4]>run[0][1] and sum(r[5] for r in run)/green>=sum(r[5] for r in base)/4:
+                return ('erken',rise,green,run[0][0])
+        # Peak must precede the trough; use only completed hourly bars.
+        recent=rows[-7:]; i=max(range(len(recent)-1),key=lambda j:recent[j][2]); peak=recent[i][2]
+        before=rows[:len(rows)-7+i+1]; after=recent[i+1:]; low=min(r[3] for r in after)
+        if not before or peak/min(r[3] for r in before)<1.08 or not 7<=100*(1-low/peak)<=20: return None
+        rebound=100*(p/low-1)
+        if .3<=rebound<=3 and p<peak*.97: return ('toparlanma',rebound,green,recent[i][0])
+    except (KeyError,TypeError,ValueError,IndexError,ZeroDivisionError): pass
+    return None
+
+def v66_scan(symbol,d,p):
+    if S49_RAPOR_MODU: return
+    now=time.time(); x=v66_profile(d,p,now)
+    if not x: return
+    kind,rise,green,event=x; key=symbol+'|'+kind
+    old=_V66.get(key,{})
+    if now-old.get('time',0)<10800 or old.get('event')==event: return
+    # Minute confirmation: two small green bars or a single strong rebound.
+    m=dakika_veri_getir(symbol,20)
+    bars=[tuple(map(float,r)) for r in zip(*(m[k] for k in ('t','o','l','c')))]
+    bars=[r for r in bars if r[0]+60<=now][-6:]
+    if len(bars)<6 or now-bars[-1][0]>120 or any(b[0]-a[0]!=60 for a,b in zip(bars,bars[1:])) or any(not all(_entry_math.isfinite(v) and v>0 for v in r) for r in bars): return
+    a,b=bars[-2:]; d3=100*(p/bars[-4][3]-1); d5=100*(p/bars[-6][3]-1)
+    small=all(.03<=100*(r[3]/r[1]-1)<=1.2 for r in (a,b)) and b[2]>=a[2]
+    fast=kind=='toparlanma' and .35<=100*(b[3]/b[1]-1)<=1.5 and b[2]>=a[2]
+    if not (small or fast) or not 0<d3<=2 or not 0<d5<=3 or p<b[3]*.998: return
+    title='🌱 ERKEN GÜÇLENME' if kind=='erken' else '♻️ İKİNCİ TOPARLANMA'
+    if telegram_gonder(f'{title} — {symbol.removesuffix("TRY")}\nFiyat: {p:.8g} TL\nHareket: %{rise:+.2f} | Saatlik küçük yeşil: {green}\n3dk: %{d3:+.2f} | 5dk: %{d5:+.2f}\nDeneysel teknik aday; giriş garantisi yok.'):
+        _V66[key]=dict(time=now,event=event,price=p,peak=0,dip=0,targets=[],kind=kind,symbol=symbol,wrong=False); v66_save()
+
+def v66_tick(ticker):
+    now=time.time(); prices={r.get('pair'):r.get('last') for r in ticker}; changed=False
+    for k in _V66.values():
+        if now-k['time']>10800: continue
+        try: p=float(prices.get(k['symbol'],0)); g=100*(p/k['price']-1)
+        except (TypeError,ValueError,ZeroDivisionError): continue
+        if not _entry_math.isfinite(p) or p<=0: continue
+        k['peak']=max(k['peak'],g); k['dip']=min(k['dip'],g); changed=True
+        if g<=-2.5 and 5 not in k['targets']: k['wrong']=True
+        for h in (2,3,5):
+            if g>=h and h not in k['targets'] and telegram_gonder(f'🎯 +%{h} HEDEF — {k["symbol"].removesuffix("TRY")} | V66 {k["kind"]}\nİlk: {k["price"]:.8g} | Güncel: {p:.8g} | %{g:+.2f}'):
+                k['targets'].append(h)
+    if changed: v66_save()
 
 # V61 sade: başlangıç Telegram bildirimi kapalı.
 print("S49 V61 SADE CANLI — raporlar kapalı")
@@ -6445,6 +6545,8 @@ while True:
 
         # Mevcut ticker cevabını öğrenme katmanında da kullan; ekstra API isteği yok.
         al_ogrenme_guncelle(ticker)
+        try: v66_tick(ticker)
+        except Exception as e: print("[V66 takip]", type(e).__name__)
         kesif_gozlem_guncelle(ticker)
         uzun_kesif_guncelle(ticker)
         # V24: Rejim/seçicilik öğrenmesi sürer; günlük Telegram raporu kapalıdır.
@@ -6555,6 +6657,8 @@ while True:
                     )
 
                 d = veri_getir(symbol, 24)
+                try: v66_scan(symbol,d,ticker_fiyat)
+                except Exception as e: print("[V66 aday]", symbol, type(e).__name__)
                 o = d.get("o", [])
                 h = d.get("h", [])
                 c = d.get("c", [])
@@ -6965,6 +7069,7 @@ while True:
                     "hizli_degisim5": round(hizli_degisim5, 3),
                     "mikro_aday": mikro_aday,
                     "mikro": mikro,
+                    "hareket_asamasi": hareket_asamasi(d, mikro),
                     "guc_havuzu_adayi": guc_havuzu_adayi,
                     "basamakli_trend": basamakli_trend,
                     "dinamik_teyit_sayisi": dinamik_teyit_sayisi,
@@ -7714,7 +7819,8 @@ while True:
                         + firsat_teyit_satir
                         + ust_duzey_satir
                         + (s49_akis_satir(a["s49_akis"]) if "s49_akis" in a else "")
-                        + ("🟢 Anlık giriş akışı teyitli\n" if s49_akis_teyit(a.get("s49_akis") or {}) else "⏳ Giriş teyidi bekleniyor (5dk takip)\n")
+                        + asama_satir(a)
+                        + ("🟢 Anlık giriş akışı teyitli\n" if s49_akis_teyit(a.get("s49_akis") or {}) and not (a.get("hareket_asamasi") or {}).get("risk") else "⏳ Giriş teyidi bekleniyor (5dk takip)\n")
                         + (" • ".join(gorunen_nedenler) + "\n" if gorunen_nedenler else "")
                         + v_donus_satir
                         + rel60_satir
