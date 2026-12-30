@@ -6471,18 +6471,61 @@ def v66_profile(d, p, now):
             rise=(p/run[0][1]-1)*100
             if len(base)==4 and max(r[2] for r in base)/min(r[3] for r in base)<=1.05 and .15<=rise<=3 and p>=run[-1][4]*.998 and run[-1][4]>run[0][1] and sum(r[5] for r in run)/green>=sum(r[5] for r in base)/4:
                 return ('erken',rise,green,run[0][0])
-        # Peak must precede the trough; use only completed hourly bars.
-        recent=rows[-7:]; i=max(range(len(recent)-1),key=lambda j:recent[j][2]); peak=recent[i][2]
-        before=rows[:len(rows)-7+i+1]; after=recent[i+1:]; low=min(r[3] for r in after)
-        if not before or peak/min(r[3] for r in before)<1.08 or not 7<=100*(1-low/peak)<=20: return None
-        rebound=100*(p/low-1)
-        if .3<=rebound<=3 and p<peak*.97: return ('toparlanma',rebound,green,recent[i][0])
     except (KeyError,TypeError,ValueError,IndexError,ZeroDivisionError): pass
     return None
 
+# V67: first forming green hourly candle, independent of fast-scan gate.
+_V67_WATCH = {}
+
+def v67_setup(d, now):
+    try:
+        rows=sorted(tuple(map(float,r)) for r in zip(*(d[k] for k in ('t','o','h','l','c'))))
+        hour=int(now//3600)*3600
+        rows=[r for r in rows if r[0]<=hour][-24:]
+        if len(rows)<10 or rows[-1][0]!=hour: return None
+        if any(not all(_entry_math.isfinite(x) and x>0 for x in r) or r[2]<max(r[1],r[4]) or r[3]>min(r[1],r[4]) for r in rows): return None
+        if any(b[0]-a[0]!=3600 for a,b in zip(rows,rows[1:])): return None
+        closed=rows[:-1]; n=0
+        for r in reversed(closed):
+            if r[4]<r[1]: n+=1
+            else: break
+        if n not in (5,6): return None
+        red=closed[-n:]; before=closed[:-n]
+        if len(before)<4: return None
+        # The preceding impulse must be recent, not an unrelated old high.
+        peak=max(r[2] for r in before[-2:]); base=min(r[3] for r in before[-6:-2])
+        rise=100*(peak/base-1); low=min(r[3] for r in red)
+        if rise<8 or 100*(1-low/peak)<7: return None
+        return dict(hour=hour, event=red[0][0], n=n, peak=peak, low=min(low,rows[-1][3]), opening=rows[-1][1], rise=rise)
+    except (KeyError,TypeError,ValueError,IndexError,ZeroDivisionError): return None
+
+def v67_check(symbol,p,now):
+    w=_V67_WATCH.get(symbol)
+    if not w or w['hour']!=int(now//3600)*3600 or not _entry_math.isfinite(p) or p<=0: return
+    w['low']=min(w['low'],p)
+    rebound=100*(p/w['low']-1)
+    if p<=w['opening'] or not .3<=rebound<=1: return
+    key=symbol+'|toparlanma'; old=_V66.get(key,{})
+    if old.get('event')==w['event'] or now-old.get('time',0)<10800: return
+    msg=(f'♻️ DÖNÜŞ HAZIRLIĞI — {symbol.removesuffix("TRY")}\n'
+         f'Fiyat: {p:.8g} TL | Önceki yükseliş: %{w["rise"]:.2f}\n'
+         f'🔴 {w["n"]} saatlik kırmızı mum | Zirveden düşüş: %{100*(1-w["low"]/w["peak"]):.2f}\n'
+         f'🟢 İlk yeşil mum oluşuyor | Dipten: %{rebound:+.2f}\n'
+         'Erken uyarı — dönüş kesinleşmedi; AL değil.')
+    if telegram_gonder(msg):
+        _V66[key]=dict(time=now,event=w['event'],price=p,peak=0,dip=0,targets=[],kind='toparlanma',symbol=symbol,wrong=False)
+        v66_save()
+
 def v66_scan(symbol,d,p):
     if S49_RAPOR_MODU: return
-    now=time.time(); x=v66_profile(d,p,now)
+    now=time.time(); setup=v67_setup(d,now)
+    if setup:
+        previous=_V67_WATCH.get(symbol)
+        if previous and previous["hour"]==setup["hour"]: setup["low"]=min(setup["low"],previous["low"])
+        _V67_WATCH[symbol]=setup
+        v67_check(symbol,p,now)
+    else: _V67_WATCH.pop(symbol,None)
+    x=v66_profile(d,p,now)
     if not x: return
     kind,rise,green,event=x; key=symbol+'|'+kind
     old=_V66.get(key,{})
@@ -6510,7 +6553,7 @@ def v66_tick(ticker):
         k['peak']=max(k['peak'],g); k['dip']=min(k['dip'],g); changed=True
         if g<=-2.5 and 5 not in k['targets']: k['wrong']=True
         for h in (2,3,5):
-            if g>=h and h not in k['targets'] and telegram_gonder(f'🎯 +%{h} HEDEF — {k["symbol"].removesuffix("TRY")} | V66 {k["kind"]}\nİlk: {k["price"]:.8g} | Güncel: {p:.8g} | %{g:+.2f}'):
+            if g>=h and h not in k['targets'] and telegram_gonder(f'🎯 +%{h} HEDEF — {k["symbol"].removesuffix("TRY")} | {"DÖNÜŞ HAZIRLIĞI" if k["kind"]=="toparlanma" else "ERKEN GÜÇLENME"}\nİlk: {k["price"]:.8g} | Güncel: {p:.8g} | %{g:+.2f}'):
                 k['targets'].append(h)
     if changed: v66_save()
 
@@ -6591,6 +6634,10 @@ while True:
                     ticker_fiyat = float(coin.get("last", 0) or 0)
                 except (TypeError, ValueError):
                     ticker_fiyat = 0
+
+                if not S49_RAPOR_MODU:
+                    try: v67_check(symbol,ticker_fiyat,time.time())
+                    except Exception as e: print("[V67 dönüş]", symbol, type(e).__name__)
 
                 onceki_fiyat = son_fiyatlar.get(symbol)
                 hizli_degisim = 0.0
