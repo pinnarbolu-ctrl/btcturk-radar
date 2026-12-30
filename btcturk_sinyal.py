@@ -6474,7 +6474,7 @@ def v66_profile(d, p, now):
     except (KeyError,TypeError,ValueError,IndexError,ZeroDivisionError): pass
     return None
 
-# V67: first forming green hourly candle, independent of fast-scan gate.
+# V68: first forming green hourly candle, independent of fast-scan gate.
 _V67_WATCH = {}
 
 def v67_setup(d, now):
@@ -6489,7 +6489,7 @@ def v67_setup(d, now):
         for r in reversed(closed):
             if r[4]<r[1]: n+=1
             else: break
-        if n not in (5,6): return None
+        if n < 5: return None
         red=closed[-n:]; before=closed[:-n]
         if len(before)<4: return None
         # The preceding impulse must be recent, not an unrelated old high.
@@ -6504,7 +6504,7 @@ def v67_check(symbol,p,now):
     if not w or w['hour']!=int(now//3600)*3600 or not _entry_math.isfinite(p) or p<=0: return
     w['low']=min(w['low'],p)
     rebound=100*(p/w['low']-1)
-    if p<=w['opening'] or not .3<=rebound<=1: return
+    if p<=w['opening'] or not .3<=rebound<=2: return
     key=symbol+'|toparlanma'; old=_V66.get(key,{})
     if old.get('event')==w['event'] or now-old.get('time',0)<10800: return
     msg=(f'♻️ DÖNÜŞ HAZIRLIĞI — {symbol.removesuffix("TRY")}\n'
@@ -6637,7 +6637,7 @@ while True:
 
                 if not S49_RAPOR_MODU:
                     try: v67_check(symbol,ticker_fiyat,time.time())
-                    except Exception as e: print("[V67 dönüş]", symbol, type(e).__name__)
+                    except Exception as e: print("[V68 dönüş]", symbol, type(e).__name__)
 
                 onceki_fiyat = son_fiyatlar.get(symbol)
                 hizli_degisim = 0.0
